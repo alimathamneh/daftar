@@ -270,6 +270,22 @@ async function deviceCmd(cmd,ask,doneMsg,again){
     else toast('البوكس ما رد لسا (يمكن مطفي أو بلا نت). إذا وصله خلال دقيقتين بينفّذه، وإلا بينلغى لحاله',true);
   }catch(e){if(e.reauth)signIn('refresh');else toast(e.message,true)}
   finally{CMD_BUSY=false;if(sheet.innerHTML)again()}}
+// "Fix the box": the computer looks for the box on the home network and starts its hub (Direct.fixBox).
+async function boxFix(btn,again){
+  if(CMD_BUSY)return toast('في أمر لسا عم يتنفّذ، استنى شوي');
+  if(!navigator.onLine)return toast('بدك إنترنت عشان يوصل الطلب للكمبيوتر',true);
+  const key=await kvGet('key');if(!key)return toast('اضغط "تحديث القوائم" أول عشان تدخل كلمة التشفير',true);
+  const tok=await token('refresh');if(!tok)return;
+  CMD_BUSY=true;btn.disabled=true;btn.textContent='⏳ بستنى الكمبيوتر…';toast('⏳ بعثت الطلب للكمبيوتر…');
+  try{const r=await Direct.fixBox(tok,key,()=>{btn.textContent='⏳ الكمبيوتر عم يدوّر على البوكس…';toast('⏳ الكمبيوتر استلم، عم يدوّر على البوكس (ممكن ياخذ دقيقة)…')});
+    if(r.status==='ok'){toast(`تشبّك البوكس ✓${r.restarted?' ورجع اشتغل برنامجه':''}`);setTimeout(()=>refreshDevices(false),60000)}
+    else if(r.status==='approve')toast('البوكس بيطلب موافقة: شغّل التلفزيون، اضغط "Always allow" وبعدين OK، وارجع اضغط الزر',true);
+    else if(r.status==='asleep')toast('البوكس مش على شبكة البيت: يمكن نايم من الريموت أو مطفي. صحّيه بالريموت وجرّب كمان مرة',true);
+    else if(r.status==='no_computer')toast('الكمبيوتر ما رد: لازم يكون شغّال والبرنامج مفتوح عشان يصلّح البوكس',true);
+    else if(r.status==='waiting')toast('الكمبيوتر لسا عم يحاول. افتح الشاشة كمان شوي وشوف',true);
+    else toast('ما قدر الكمبيوتر يشبّك البوكس'+(r.error?': '+r.error:''),true);
+  }catch(e){if(e.reauth)signIn('refresh');else toast(e.message,true)}
+  finally{CMD_BUSY=false;if(sheet.innerHTML)again()}}
 const AC_FAULTS={ov_cr:'تيار زايد',ov_vol:'فولت عالي',ov_pwr:'حمل زايد',ls_cr:'تيار قليل',ls_vol:'فولت واطي',ls_pow:'حمل قليل'};
 const AC_MODES={auto:'تلقائي',cool:'تبريد',dry:'تجفيف',wind:'مروحة بس',heat:'تدفئة'};
 const HEATING=50;   // watts: the breakers stay on with the AC on standby or the heater's thermostat idle
@@ -319,7 +335,8 @@ function devicesScreen(again=false){
   const what=e=>e.kind==='phone'?phoneEvent(e.detail):e.kind==='fault'?`عطل: ${AC_FAULTS[e.detail]||e.detail}`:AC_EVENTS[e.kind]||e.kind;
   const today=devs.reduce((t,x)=>t+(x.today_kwh||0),0),y=window.scrollY;
   openSheet(`${head('🏠 الأجهزة')}
-   <div class="card">${box}<button class="btn white" id="devRefresh" style="margin-top:10px">🔄 حدّث الحالة</button></div>
+   <div class="card">${box}<button class="btn white" id="devRefresh" style="margin-top:10px">🔄 حدّث الحالة</button>
+    ${age==null||age>3?`<button class="btn" id="devFix" style="margin-top:8px">🛠️ صلّح البوكس</button><p class="hint" style="margin:6px 0 0">الكمبيوتر بيدوّر عليه على شبكة البيت وبيشغّل برنامجه إذا كان واقف. لازم الكمبيوتر يكون شغّال.</p>`:''}</div>
    <div class="kpis"><div class="kpi"><small>اليوم</small><b class="num"><span dir="ltr">${num(today,2)} kWh</span></b></div>
     <div class="kpi"><small>هالشهر</small><b class="num"><span dir="ltr">${num(en.month_kwh,2)} kWh</span></b></div></div>
    ${devs.map(card).join('')}
@@ -328,6 +345,7 @@ function devicesScreen(again=false){
   if(again)window.scrollTo(0,y);
   $('#closeSheet').onclick=closeSheet;
   $('#devRefresh').onclick=e=>withBusy(e.currentTarget,()=>refreshDevices(true));
+  $('#devFix')&&($('#devFix').onclick=e=>boxFix(e.currentTarget,()=>devicesScreen(true)));
   sheet.querySelectorAll('[data-pw]').forEach(b=>b.onclick=()=>{const x=devs.find(d=>d.key===b.dataset.pw),on=!x.live.on;
     deviceCmd({target:DEV_TARGET[x.key],kind:'power',value:on},`${on?'تشغّل':'تطفّي'} ${EN_NAME[x.key]}؟`,`${on?'اشتغل':'انطفى'} ${EN_NAME[x.key]} ✓`,()=>devicesScreen(true))});
   sheet.querySelectorAll('[data-sp]').forEach(b=>b.onclick=()=>{const L=devs.find(d=>d.key==='bedroom').live,v=Number(L.setpoint)+Number(b.dataset.sp);
