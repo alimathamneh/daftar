@@ -516,6 +516,28 @@ async function command(tok,key,cmd,onSent){
   while(Date.now()-now<CMD_WAIT){await new Promise(ok=>setTimeout(ok,3000));
     const live=await devicesLive(tok,root,key),r=live?.commands?.[c.id];if(r)return {...r,live}}
   return {status:'waiting'}}
+// ---------- "fix the box" (server/boxfix.py take_request on the computer) ----------
+// The page can't reach the home network, so the computer does it: the request goes in box-fix.enc; the computer
+// writes 'working' within ~10 seconds, then the outcome: ok {ip, restarted} | approve | asleep | error {error} | expired.
+// onStage('working') when the computer took it. {status:'no_computer'} when nothing answered in time.
+const FIX_FILE='box-fix.enc',FIX_ACK=45000,FIX_WAIT=180000;
+async function fixBox(tok,key,onStage){
+  const root=await findFolder(tok,'Home Monthly System');if(!root)throw new Error('ما لقيت مجلد البرنامج على Drive');
+  const f=(await driveFiles(tok,`name = '${FIX_FILE}' and '${root}' in parents and trashed = false`))[0];
+  const now=Date.now(),id=crypto.randomUUID().replace(/-/g,'');
+  const body=await encryptBytes(key.raw,new TextEncoder().encode(JSON.stringify({request:{id,at:now}})));
+  let fid=f?.id;
+  if(fid)await gapi(tok,`https://www.googleapis.com/upload/drive/v3/files/${fid}?uploadType=media`,{method:'PATCH',headers:{'Content-Type':'application/octet-stream'},body});
+  else{const boundary='hm'+Math.random().toString(36).slice(2);
+    fid=(await (await gapi(tok,'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',{method:'POST',headers:{'Content-Type':'multipart/related; boundary='+boundary},
+      body:new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({name:FIX_FILE,parents:[root]})}\r\n--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,body,`\r\n--${boundary}--`])})).json()).id}
+  let took=false;
+  while(Date.now()-now<(took?FIX_WAIT:FIX_ACK)){await new Promise(ok=>setTimeout(ok,4000));
+    let r=null;try{r=JSON.parse(new TextDecoder().decode(await decryptBytes(key.raw,new Uint8Array(await (await gapi(tok,`https://www.googleapis.com/drive/v3/files/${fid}?alt=media`)).arrayBuffer())))).result}catch{}
+    if(!r||r.id!==id)continue;
+    if(r.status==='working'){if(!took){took=true;if(onStage)onStage('working')}continue}
+    return r}
+  return {status:took?'waiting':'no_computer'}}
 // The live state just brought back, put into the lists the screens show (catalogFrom's shapes).
 function applyLive(cat,live){
   if(!cat||!live?.live)return cat;const get=k=>{try{return JSON.parse(live.live[k]||'null')}catch{return null}};
@@ -549,5 +571,5 @@ async function shopExchange(tok,key,cat){
   if(!listId||current!==await kvGet('shopPublished')){await putNamed(tok,folder,SHOP_LIST,listId,JSON.stringify({...(cat?.shopping||{}),updated_at:new Date().toISOString()}));await kvSet('shopPublished',current)}
   return cat}
 
-window.Direct={run,lists,liveNow,salt,shopExchange,command,applyLive,calcElectric,calcWater,version,Store,Home,catalogFrom,libs};
+window.Direct={run,lists,liveNow,salt,shopExchange,command,fixBox,applyLive,calcElectric,calcWater,version,Store,Home,catalogFrom,libs};
 })();
