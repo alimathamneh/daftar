@@ -50,15 +50,26 @@ async function refreshCatalog(silent=false){
 }
 
 // ---------- saving: entries go straight into the database copy on Drive ----------
-let uploading=false;
+// Changes to saved entries go one at a time, so a quick second tap never writes over the first.
+let entryLock=Promise.resolve();
+function withEntries(fn){const run=entryLock.then(()=>fn());entryLock=run.catch(()=>{});return run}
+// Entries being uploaded right now: new shopping changes go into a fresh entry instead of these.
+const inFlight=new Set();
+let uploading=false,uploadAgain=false;
 async function upload(silent=false){
-  if(uploading)return;
-  const pending=(await allEntries()).filter(e=>!e.uploaded_at&&!e.rejected);
+  // Something saved while an upload runs goes up straight after it, not never.
+  if(uploading){uploadAgain=true;return}
+  uploading=true;
+  try{return await uploadOnce(silent)}
+  finally{inFlight.clear();uploading=false;if(uploadAgain){uploadAgain=false;upload(true)}}
+}
+async function uploadOnce(silent){
+  const pending=await withEntries(async()=>{const p=(await allEntries()).filter(e=>!e.uploaded_at&&!e.rejected);p.forEach(e=>inFlight.add(e.id));return p});
   if(!pending.length)return silent?null:toast('ما في شي جديد للرفع');
   if(!navigator.onLine)return silent?null:toast('بدك إنترنت للرفع',true);
   const key=await kvGet('key');if(!key)return silent?null:toast('اضغط "تحديث القوائم" أول عشان تدخل كلمة التشفير',true);
   const tok=silent?await validToken():await token('upload');if(!tok)return renderHome();
-  uploading=true;const btn=$('#uploadBtn');btn.disabled=true;btn.textContent=`⬆️ بحفظ ${pending.length}…`;
+  const btn=$('#uploadBtn');btn.disabled=true;btn.textContent=`⬆️ بحفظ ${pending.length}…`;
   try{
     const res=await Direct.run(tok,pending,key),now=new Date().toISOString();let done=0;
     for(const e of pending)if(res.applied.includes(e.id)){e.uploaded_at=now;e.direct='applied';e.photo_count=(e.photos||[]).length;e.photos=[];await putEntry(e);done++}
@@ -68,7 +79,7 @@ async function upload(silent=false){
     const failed=Object.keys(res.failed).length;
     if(done||failed)toast((done?`انحفظ بالبرنامج ✓ (${done})`:'')+(failed?`${done?' · ':''}${failed} ما انضافوا، شوف السبب تحت`:''),!done);
   }catch(err){if(err.reauth&&!silent)signIn('upload');else if(!silent||!err.reauth)toast(err.message,true)}
-  finally{uploading=false;btn.disabled=false;renderHome()}
+  finally{btn.disabled=false;renderHome()}
 }
 // Right after saving something: upload now; if the Google sign-in has run out, sign in again straight away
 // (the person just tapped Save, so going to Google is expected), and the upload continues on return.
