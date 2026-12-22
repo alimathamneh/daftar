@@ -4,7 +4,15 @@
 const shopEntries=async()=>(await allEntries()).filter(e=>e.type==='shopping');
 // Shared mode: the list file the computer publishes, the changes file both phones write to, and our unsent changes.
 let SHOPDATA=null,SHOPOPS=[];
+// One exchange with Drive at a time; a change made meanwhile goes in another round straight after.
+let shopSyncing=null,shopSyncAgain=null;
 async function sharedSync(interactive=false){
+  if(shopSyncing){shopSyncAgain={interactive:interactive||!!shopSyncAgain?.interactive};return shopSyncing}
+  shopSyncing=sharedSyncOnce(interactive);
+  try{return await shopSyncing}
+  finally{shopSyncing=null;const again=shopSyncAgain;shopSyncAgain=null;if(again)sharedSync(again.interactive)}
+}
+async function sharedSyncOnce(interactive){
   if(!navigator.onLine)return;const tok=interactive?await token('shopsync'):await validToken();if(!tok)return renderShopHome();
   const ff=async(name,folder)=>{const r=await gapi(tok,'https://www.googleapis.com/drive/v3/files?'+new URLSearchParams({q:`name = '${name}' and '${folder}' in parents and trashed = false`,fields:'files(id)',pageSize:'1'}));return (await r.json()).files?.[0]?.id};
   try{
@@ -14,7 +22,9 @@ async function sharedSync(interactive=false){
     const out=await kvGet('shopOut')||[];
     if(out.length){const seen=new Set(inbox.ops.map(o=>o.id+o.updated_at));inbox.ops=[...inbox.ops,...out.filter(o=>!seen.has(o.id+o.updated_at))].slice(-300);
       await gapi(tok,`https://www.googleapis.com/upload/drive/v3/files/${inId}?uploadType=media`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(inbox)});
-      await kvSet('shopOut',[])}
+      // Clear only what was sent: a change made during the upload stays to go next time.
+      const sent=new Set(out.map(o=>o.id+o.updated_at));
+      await withEntries(async()=>kvSet('shopOut',(await kvGet('shopOut')||[]).filter(o=>!sent.has(o.id+o.updated_at))))}
     SHOPOPS=inbox.ops;await kvSet('shopOps',SHOPOPS);
     if(listId){SHOPDATA=await (await gapi(tok,`https://www.googleapis.com/drive/v3/files/${listId}?alt=media`)).json();await kvSet('shopData',SHOPDATA)}
   }catch(e){if(e.reauth){if(interactive)signIn('shopsync')}else if(interactive)toast(e.message,true)}
@@ -29,13 +39,18 @@ async function shopView(){
   const all=[...map.values()];return {items:all.filter(x=>!x.staple).sort((a,b)=>(a.in_cart-b.in_cart)||b.updated_at.localeCompare(a.updated_at)),staples:all.filter(x=>x.staple)};
 }
 async function shopChange(list){
-  if(MODE==='shop'){const out=await kvGet('shopOut')||[],now=new Date().toISOString();
-    for(const op of list)out.push({...op,by:op.by||MYNAME,updated_at:now});await kvSet('shopOut',out);await shoppingScreen();withBusy(null,()=>sharedSync());return}
+  if(MODE==='shop'){
+    await withEntries(async()=>{const out=await kvGet('shopOut')||[],now=new Date().toISOString();
+      for(const op of list)out.push({...op,by:op.by||MYNAME,updated_at:now});await kvSet('shopOut',out)});
+    await shoppingScreen();withBusy(null,()=>sharedSync());return}
   // All changes waiting to go up live in one entry; an item changed twice keeps only its latest state.
-  let e=(await shopEntries()).find(x=>!x.uploaded_at);
-  if(!e)e={id:crypto.randomUUID(),type:'shopping',created_at:new Date().toISOString(),period_id:null,period_label:'',data:{ops:{}},photos:[]};
-  for(const op of list)e.data.ops[op.id]={...op,updated_at:new Date().toISOString()};
-  await putEntry(e);await shoppingScreen();autoSync(true);
+  // An entry already on its way up is left alone: the change starts a new one.
+  await withEntries(async()=>{
+    let e=(await shopEntries()).find(x=>!x.uploaded_at&&!x.rejected&&!inFlight.has(x.id));
+    if(!e)e={id:crypto.randomUUID(),type:'shopping',created_at:new Date().toISOString(),period_id:null,period_label:'',data:{ops:{}},photos:[]};
+    for(const op of list)e.data.ops[op.id]={...op,updated_at:new Date().toISOString()};
+    await putEntry(e)});
+  await shoppingScreen();autoSync(true);
 }
 // Uploaded changes stay on screen until the computer's list shows them (or for a day at most).
 async function pruneShopping(){if(!CAT?.shopping)return;
