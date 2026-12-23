@@ -83,8 +83,9 @@ async function uploadOnce(silent){
 }
 // Right after saving something: upload now; if the Google sign-in has run out, sign in again straight away
 // (the person just tapped Save, so going to Google is expected), and the upload continues on return.
-async function syncNow(){if(!navigator.onLine)return toast('انحفظ عالآيفون، وبيترفع لحاله أول ما يرجع النت');
-  if(await validToken())return autoSync(true);if(!(await kvGet('key')))return autoSync(true);await signIn('upload')}
+// next: what to do then, 'follow' to come back to the electricity readings.
+async function syncNow(next='upload'){if(!navigator.onLine)return toast('انحفظ عالآيفون، وبيترفع لحاله أول ما يرجع النت');
+  if(await validToken())return autoSync(true);if(!(await kvGet('key')))return autoSync(true);await signIn(next)}
 // Automatic: upload, then fresh lists — when the app opens, when the internet comes back, and right after saving.
 let lastAuto=0;
 async function autoSync(force=false){
