@@ -12,8 +12,8 @@ const HEAD='home-monthly-head.json';
 const EDITABLE={expense:['name','category','section','budget','actual','paid_amount','status','payment_date','notes'],
   electricity:['record_date','bill_date','main_current','roof_current','car_current','car_km','invoice_amount','fees','notes'],
   water:['record_date','bill_date','total_consumption','roof_current','invoice_amount','notes'],payment:['amount','paid_on','notes'],period:['salary','notes'],
-  obligation:['name','kind','counterparty','total_amount','monthly_amount','first_due_date','planned_installments','notes','status']};
-const TABLES={expense:'expenses',electricity:'electricity',water:'water',payment:'obligation_payments',period:'periods',obligation:'obligations'};
+  check:['read_on','main','roof','car'],obligation:['name','kind','counterparty','total_amount','monthly_amount','first_due_date','planned_installments','notes','status']};
+const TABLES={expense:'expenses',electricity:'electricity',water:'water',payment:'obligation_payments',period:'periods',obligation:'obligations',check:'meter_checks'};
 const DEFAULT_ELECTRIC={tiers:[[300,.05],[300,.10],[null,.20]],fee_split:'half'};
 const DEFAULT_WATER={water_base:2.5,sewer_base:.23,water_rates:[.6,.8,1.1,1.4,1.8,2.2],sewer_rates:[.15,.5,.7,.85,.95,1.2],bounds:[6,12,18,24,30,42]};
 const SECTIONS=['apartment','car','roof'];
@@ -75,6 +75,72 @@ function calcWater(d,t){
     apartment_sewer:r(asw,6),apartment_amount:r(aa,6),calculated_bill:r(aa+ra,6),check_diff:r(diff,6),valid:!errors.length&&Math.abs(diff)<=.01}
 }
 
+// ---------- following the electricity between two bills (server/followup.py, rule for rule) ----------
+const DIALS=['main','roof','car'],DIAL_AR={main:'العداد الرئيسي',roof:'عداد الروف',car:'عداد السيارة'},FEE_BILLS=6,FEE_SLACK=.1,MIN_DAYS=3;
+const day10=s=>String(s||'').slice(0,10),dayNo=s=>Date.parse(day10(s)+'T00:00:00Z')/864e5,byDay=(a,b)=>a.read_on.localeCompare(b.read_on)||a.id-b.id;
+const realBills=bills=>bills.filter(b=>sf(b.invoice_amount)>0).sort((a,b)=>day10(a.record_date).localeCompare(day10(b.record_date))||a.id-b.id);
+const lastBill=bills=>realBills(bills).pop()||null;
+const afterBill=(x,b)=>{const day=day10(x.read_on),read=day10(b.record_date);return day>read||(day===read&&DIALS.some(m=>x[m]!=null&&x[m]>sf(b[m+'_current'])))};
+function feeRule(bills){
+  const pts=realBills(bills).filter(b=>sf(b.fees)>0&&sf(b.total_consumption)>0).slice(-FEE_BILLS).map(b=>[sf(b.total_consumption),sf(b.fees)]);if(!pts.length)return null;
+  const sum=f=>pts.reduce((t,p)=>t+f(p),0),mx=sum(p=>p[0])/pts.length,my=sum(p=>p[1])/pts.length,spread=sum(p=>(p[0]-mx)**2);
+  const per=spread>1?Math.max(sum(p=>(p[0]-mx)*(p[1]-my))/spread,0):0,fixed=my-per*mx;
+  return {fixed,per_kwh:per,off:Math.max(...pts.map(([x,y])=>Math.abs(fixed+per*x-y)))}}
+const usualFees=(rule,kwh)=>rule&&kwh>0?Math.max(rule.fixed+rule.per_kwh*kwh,0):0,energyPrice=(kwh,t)=>calcElectric({main_current:kwh},t).apartment_amount;
+function billGuess(d,t,rule){
+  const kwh=calcElectric({...d,fees:0,invoice_amount:0},t).total_consumption,energy=energyPrice(kwh,t),usual=usualFees(rule,kwh),amount=sf(d.invoice_amount);
+  if(amount<=0)return {fees:r(usual,3),usual:r(usual,3),amount:r(energy+usual,3),fits:null,main:null};
+  const fees=r(amount-energy,3),fits=rule?Math.abs(fees-usual)<=Math.max(FEE_SLACK,3*rule.off):fees>=0;let main=null;
+  if(rule&&!fits){let low=0,high=100000;for(let i=0;i<60;i++){const mid=(low+high)/2;if(energyPrice(mid,t)+usualFees(rule,mid)<amount)low=mid;else high=mid}main=sf(d.main_prev)+Math.trunc(low+.5)}
+  return {fees:Math.max(fees,0),usual:r(usual,3),amount,fits,main}}
+function nextBillDay(readOn,readingDay){const n=Math.max(1,Math.min(28,Math.trunc(sf(readingDay))||6));let [y,m,d]=addDays(day10(readOn),15).split('-').map(Number);
+  if(d>n&&++m>12){m=1;y++}return `${y}-${pad(m)}-${pad(n)}`}
+// What home (with the car) and the roof pay for this use: half the fees each, also while one of them has used nothing yet.
+function shares(kwh,roof,car,fees,t){const c=calcElectric({main_current:kwh,roof_current:roof,car_current:car||0},t),home=c.apartment_amount+fees/2;
+  return {home:r(home,3),roof:r(c.roof_amount+fees/2,3),car:car===null?null:r(c.car_share*home,3)}}
+function measure(start,readings,rule,t){
+  const base=Object.fromEntries(DIALS.map(m=>[m,start[m]??null])),out=[];let day=null,seen={};
+  for(const x of readings){if(x.read_on!==day){day=x.read_on;seen={}}
+    for(const m of DIALS)if(x[m]!=null){seen[m]=Math.max(seen[m]??x[m],x[m]);if(base[m]===null)base[m]=x[m]}
+    const [total,roof,car]=DIALS.map(m=>{const at=x[m]??seen[m]??null;return at===null||base[m]===null?null:r(Math.max(at-base[m],0),6)}),both=total!==null&&roof!==null;
+    const used={total,home:both?r(Math.max(total-roof,0),6):null,roof,car},cost={total:null,home:null,roof:null,car:null};
+    if(total!==null){const fees=usualFees(rule,total);cost.total=r(energyPrice(total,t)+fees,3);
+      if(both)Object.assign(cost,shares(total,roof,car,fees,t))}
+    out.push({id:x.id,read_on:x.read_on,...Object.fromEntries(DIALS.map(m=>[m,x[m]??null])),used,cost,over:both&&roof>total?'roof':both&&car!==null&&car>total-roof?'car':null})}
+  return out}
+function billNumbers(readings,billDay){if(!readings.length)return null;
+  const back=[...readings].reverse(),far=x=>Math.abs(dayNo(x.read_on)-dayNo(billDay)),pick=back.reduce((a,x)=>far(x)<far(a)?x:a),out={read_on:pick.read_on};
+  for(const m of DIALS){const x=back.find(y=>y.read_on<=pick.read_on&&y[m]!==null);out[m]=x?{value:x[m],on:x.read_on}:null}
+  return out}
+function followUp(bills,checks,t,readingDay=6){
+  const last=lastBill(bills),rule=feeRule(bills),mine=checks.filter(x=>!last||afterBill(x,last)).sort(byDay);
+  if(!last&&!mine.length)return {start:null,bill_day:null,readings:[],total:null,split:null,expected:null,bill:null};
+  const start=last?{day:day10(last.record_date),bill_id:last.id,...Object.fromEntries(DIALS.map(m=>[m,sf(last[m+'_current'])]))}:{day:mine[0].read_on,bill_id:null,...Object.fromEntries(DIALS.map(m=>[m,mine[0][m]??null]))};
+  const lines=measure(start,mine,rule,t),billDay=nextBillDay(start.day,readingDay),pick=k=>{const x=[...lines].reverse().find(y=>y.used[k]!==null);return x?{day:x.read_on,used:x.used,cost:x.cost}:null};
+  const total=pick('total'),split=pick('home');let expected=null;
+  if(total&&total.used.total>0){const days=dayNo(total.day)-dayNo(start.day),whole=dayNo(billDay)-dayNo(start.day);
+    if(days>=MIN_DAYS){const kwh=total.used.total/days*whole,fees=usualFees(rule,kwh);expected={kwh:r(kwh,3),total:r(energyPrice(kwh,t)+fees,3),home:null,roof:null};
+      if(split&&split.used.total>0){const c=shares(kwh,kwh*split.used.roof/split.used.total,null,fees,t);expected.home=c.home;expected.roof=c.roof}}}
+  return {start,bill_day:billDay,readings:lines,total,split,expected,bill:billNumbers(lines,billDay)}}
+function billChecks(bills,checks,id){const real=realBills(bills),i=real.findIndex(b=>b.id===id);
+  return i<0?[]:checks.filter(x=>!afterBill(x,real[i])&&(!i||afterBill(x,real[i-1]))).sort(byDay)}
+// What is wrong with a reading, in words, or null (followup.save_check). late: it was typed on the phone before a bill
+// came in from the computer, so it may be older than that bill; it then goes under it.
+function checkProblem(bills,checks,d,id=null,late=false){
+  const last=lastBill(bills),day=day10(d.read_on),show=s=>s.split('-').reverse().join('/'),n=v=>Number(v).toLocaleString('en-US'),x={...d,read_on:day};
+  if(DIALS.every(m=>x[m]==null))return 'اكتب عداد واحد على الأقل';
+  if(DIALS.some(m=>x[m]!=null&&!(x[m]>=0&&x[m]<1e9)))return 'اكتب قراءات العدادات أرقام';
+  if(day>nowIso().slice(0,10))return 'تاريخ القراءة لسا ما إجا';
+  if(last&&late&&!afterBill(x,last))return null;
+  if(last&&day<day10(last.record_date))return `هاليوم قبل آخر فاتورة (${show(day10(last.record_date))})`;
+  if(last)for(const m of DIALS)if(x[m]!=null&&x[m]<sf(last[m+'_current']))return `${DIAL_AR[m]}: الرقم أقل من قراءة ${show(day10(last.record_date))} (${n(last[m+'_current'])})`;
+  if(last&&!afterBill(x,last))return 'هاي نفس أرقام آخر فاتورة';
+  const others=checks.filter(y=>y.id!==id&&(!last||afterBill(y,last)));
+  for(const m of DIALS)if(x[m]!=null)for(const y of others){if(y[m]==null||y.read_on===day)continue;
+    if(y.read_on<day&&y[m]>x[m])return `${DIAL_AR[m]}: الرقم أقل من قراءة ${show(y.read_on)} (${n(y[m])})`;
+    if(y.read_on>day&&y[m]<x[m])return `${DIAL_AR[m]}: الرقم أكثر من قراءة ${show(y.read_on)} (${n(y[m])})`}
+  return null}
+
 // ---------- the handlers ----------
 class Home{
   constructor(store,zip,actor){this.s=store;this.zip=zip;this.actor=actor;this.event=''}
@@ -114,7 +180,7 @@ class Home{
   updatePeriod(id,d){this.needOpen(id);const p=this.s.one('SELECT * FROM periods WHERE id=?',[id]);if(!p)throw new Error('الشهر مش موجود');
     this.s.run('UPDATE periods SET salary=?,notes=?,updated_at=? WHERE id=?',[optMoney('salary' in d?d.salary:p.salary,'الراتب'),'notes' in d?d.notes||'':p.notes||'',nowIso(),id]);this.audit('update','period',id,'Period details updated')}
   addReading(table,d){const pid=Number(d.period_id);this.needOpen(pid);const t=this.tariff(table,d.bill_date||d.record_date);const calc=table==='electricity'?calcElectric(d,t):calcWater(d,t);
-    const p={...d,...calc,status:d.status||(calc.valid?'Calculated':'Draft'),tariff_snapshot:JSON.stringify(t||(table==='electricity'?DEFAULT_ELECTRIC:DEFAULT_WATER)),validation_diff:calc.check_diff};
+    const p={...d,...calc,status:d.status||(calc.valid?(d.approve?'Verified':'Calculated'):'Draft'),tariff_snapshot:JSON.stringify(t||(table==='electricity'?DEFAULT_ELECTRIC:DEFAULT_WATER)),validation_diff:calc.check_diff};
     const keys=table==='electricity'?['period_id','record_date','bill_date','period_label','main_prev','main_current','total_consumption','invoice_amount','fees','roof_prev','roof_current','roof_consumption','roof_amount','apartment_consumption','apartment_amount','car_prev','car_current','home_consumption','car_consumption','car_share','car_amount','home_amount','car_km','status','tariff_snapshot','validation_diff','notes']
       :['period_id','record_date','bill_date','period_label','invoice_amount','total_consumption','roof_prev','roof_current','roof_consumption','apartment_consumption','roof_water','roof_sewer','roof_amount','apartment_water','apartment_sewer','apartment_amount','status','tariff_snapshot','validation_diff','notes'];
     const id=this.s.run(`INSERT INTO ${table}(${keys.join(',')}) VALUES(${keys.map(()=>'?').join(',')})`,keys.map(k=>p[k]??null));
@@ -132,6 +198,29 @@ class Home{
   deleteReading(table,id){const r0=this.s.one(`SELECT * FROM ${table} WHERE id=?`,[id]);if(!r0)throw new Error('القراءة مش موجودة');this.needOpen(r0.period_id);
     this.s.run(`DELETE FROM ${table} WHERE id=?`,[id]);
     this.audit('delete',table,id)}
+  // Meter readings between two bills (followup.save_check, delete_check and hand_photos). The copy may come from a
+  // computer that wasn't restarted since they were added: what is missing is made here, as server/db.py makes it.
+  hasChecks(){return !!this.s.one("SELECT 1 x FROM sqlite_master WHERE type='table' AND name='meter_checks'")&&this.s.all('PRAGMA table_info(attachments)').some(c=>c.name==='check_id')}
+  makeChecks(){if(this.hasChecks())return;
+    this.s.run('CREATE TABLE IF NOT EXISTS meter_checks(id INTEGER PRIMARY KEY, read_on TEXT NOT NULL, main REAL, roof REAL, car REAL, created_at TEXT, updated_at TEXT)');
+    if(!this.hasChecks())this.s.run('ALTER TABLE attachments ADD COLUMN check_id INTEGER')}
+  bills(){return this.s.all('SELECT * FROM electricity')}
+  checks(){return this.s.all('SELECT * FROM meter_checks')}
+  runningCheck(id){const x=this.checks().find(y=>y.id===id),last=lastBill(this.bills());if(!x)throw new Error('القراءة مش موجودة');if(last&&!afterBill(x,last))throw new Error('هالقراءة تابعة لفاتورة محفوظة');return x}
+  addCheck(d){const x={read_on:isoDay(d.read_on,'تاريخ القراءة'),...Object.fromEntries(DIALS.map(m=>[m,d[m]===''||d[m]==null?null:Number(d[m])]))},checks=this.checks(),why=checkProblem(this.bills(),checks,x,null,true);if(why)throw new Error(why);
+    const same=checks.find(y=>y.read_on===x.read_on&&DIALS.every(m=>y[m]===x[m]));if(same)return same.id;
+    const id=this.s.run('INSERT INTO meter_checks(read_on,main,roof,car,created_at,updated_at) VALUES(?,?,?,?,?,?)',[x.read_on,x.main,x.roof,x.car,nowIso(),nowIso()]);this.audit('create','meter_check',id,x.read_on);return id}
+  updateCheck(id,d){const x={...this.runningCheck(id),...d},why=checkProblem(this.bills(),this.checks(),x,id);if(why)throw new Error(why);
+    this.s.run('UPDATE meter_checks SET read_on=?,main=?,roof=?,car=?,updated_at=? WHERE id=?',[isoDay(x.read_on,'تاريخ القراءة'),x.main,x.roof,x.car,nowIso(),id]);this.audit('update','meter_check',id,x.read_on)}
+  deleteCheck(id){this.runningCheck(id);this.dropCheckPhotos(id);this.s.run('DELETE FROM meter_checks WHERE id=?',[id]);this.audit('delete','meter_check',id)}
+  dropCheckPhotos(id){for(const f of this.s.all('SELECT stored_name FROM attachments WHERE check_id=? AND electricity_id IS NULL',[id]))this.zip.remove('uploads/'+f.stored_name);
+    this.s.run('DELETE FROM attachments WHERE check_id=? AND electricity_id IS NULL',[id])}
+  // Photos make every save heavier: of the running list only the last reading's stay, for the bill they lead to.
+  settleCheckPhotos(id){const bills=this.bills(),x=this.checks().find(y=>y.id===id),bill=realBills(bills).find(b=>!afterBill(x,b));if(bill)return this.handPhotos(bill.id);
+    const last=lastBill(bills),mine=this.checks().filter(y=>(!last||afterBill(y,last))&&this.s.one('SELECT 1 x FROM attachments WHERE check_id=? AND electricity_id IS NULL',[y.id])).sort(byDay);mine.pop();
+    for(const y of mine)this.dropCheckPhotos(y.id)}
+  handPhotos(billId){if(!this.hasChecks())return;const bill=this.s.one('SELECT period_id FROM electricity WHERE id=?',[billId]);
+    for(const x of billChecks(this.bills(),this.checks(),billId))this.s.run('UPDATE attachments SET electricity_id=?,period_id=? WHERE check_id=? AND electricity_id IS NULL',[billId,bill.period_id,x.id])}
   checkPayment(account,d,paymentId){const amount=money(d.amount,'المبلغ'),paidOn=isoDay(d.paid_on,'تاريخ الدفع');let pid=Number(d.period_id)||null;const link=!!d.link_to_expenses;
     if(link){if(account.kind==='owed_to_me')throw new Error('الدين اللي إلك ما بيصير مصروف');if(!pid)throw new Error('اختار الشهر');if(!this.s.one('SELECT 1 FROM periods WHERE id=?',[pid]))throw new Error('الشهر مش موجود');this.needOpen(pid)}
     else if(pid&&!this.s.one('SELECT 1 FROM periods WHERE id=?',[pid]))pid=null;
@@ -183,7 +272,8 @@ class Home{
       const stored=hex(crypto.getRandomValues(new Uint8Array(16)))+ext;this.zip.file('uploads/'+stored,bytes,{createFolders:false});
       const id=this.s.run('INSERT INTO attachments(period_id,expense_id,electricity_id,water_id,file_name,stored_name,mime_type,category) VALUES(?,?,?,?,?,?,?,?)',
         [rel.period_id||null,rel.expense_id||null,rel.electricity_id||null,rel.water_id||null,(ph.name||'photo')+(/\.(jpe?g|png)$/i.test(ph.name||'')?'':ext),stored,ext==='.png'?'image/png':'image/jpeg',rel.category||'Other']);
-      if(rel.obligation_id)this.s.run('UPDATE attachments SET obligation_id=?,obligation_payment_id=? WHERE id=?',[rel.obligation_id,rel.obligation_payment_id||null,id]);this.audit('upload','attachment',id,ph.name||'')}}
+      if(rel.obligation_id)this.s.run('UPDATE attachments SET obligation_id=?,obligation_payment_id=? WHERE id=?',[rel.obligation_id,rel.obligation_payment_id||null,id]);
+      if(rel.check_id)this.s.run('UPDATE attachments SET check_id=? WHERE id=?',[rel.check_id,id]);this.audit('upload','attachment',id,ph.name||'')}}
   current(kind,id){const row=this.s.one(`SELECT * FROM ${TABLES[kind]} WHERE id=?`,[id]);return row}
   // One phone entry, with the same meaning as phone_apply.apply_one on the computer.
   async apply(e){
@@ -196,18 +286,23 @@ class Home{
         await this.attach(e.photos,{period_id:pid,expense_id:id,category:'Bill'});return}
       if(e.type==='electricity'||e.type==='water'){const prev=this.previous(e.type,pid),pick=k=>d[k]!==null&&d[k]!==undefined?d[k]:(prev[k]||0);
         const base={period_id:pid,record_date:d.record_date,bill_date:d.bill_date||d.record_date,invoice_amount:d.invoice_amount||0,notes:[d.notes,'(من الآيفون)'].filter(Boolean).join(' ')};
-        const body=e.type==='electricity'?{...base,fees:d.fees||0,main_prev:prev.main_current||0,main_current:d.main_current,roof_prev:prev.roof_current||0,roof_current:pick('roof_current'),car_prev:prev.car_current||0,car_current:pick('car_current'),car_km:d.car_km||''}
+        const from=m=>d[m+'_prev']??prev[m+'_current']??0,to=m=>d[m+'_current']??from(m);   // the bill's form sends the numbers it was measured from
+        const body=e.type==='electricity'?{...base,approve:d.approve,fees:d.fees||0,main_prev:from('main'),main_current:d.main_current,roof_prev:from('roof'),roof_current:to('roof'),car_prev:from('car'),car_current:to('car'),car_km:d.car_km||''}
           :{...base,total_consumption:d.total_consumption||0,roof_prev:prev.roof_current||0,roof_current:pick('roof_current')};
-        const id=this.addReading(e.type,body);await this.attach(e.photos,{period_id:pid,[e.type+'_id']:id,category:'Meter Photo'});return}
+        // Two bills never start from the same number: this one was saved from the computer before the phone's arrived.
+        if(d.approve&&realBills(this.bills()).some(b=>sf(b.main_prev)===sf(d.main_prev)&&sf(b.main_current)>sf(b.main_prev)))throw new Error('هالفاتورة محفوظة من قبل. إذا بدك تصلّحها، افتحها من "القراءات".');
+        const id=this.addReading(e.type,body);if(e.type==='electricity'&&sf(d.invoice_amount)>0)this.handPhotos(id);await this.attach(e.photos,{period_id:pid,[e.type+'_id']:id,category:'Meter Photo'});return}
+      if(e.type==='check'){this.makeChecks();const id=this.addCheck(d);await this.attach(e.photos,{check_id:id,category:'Meter Photo'});if(e.photos?.length)this.settleCheckPhotos(id);return}
       if(e.type==='payment'){const id=this.addPayment(d.obligation_id,{amount:d.amount,paid_on:d.paid_on,notes:[d.notes,'(من الآيفون)'].filter(Boolean).join(' '),link_to_expenses:!!d.link_to_expenses,period_id:d.link_to_expenses?pid:null});
         await this.attach(e.photos,{obligation_id:d.obligation_id,obligation_payment_id:id,category:'Bill'});return}
       if(e.type==='obligation'){this.addObligation({...d,notes:[d.notes,'(من الآيفون)'].filter(Boolean).join(' ')});return}
       if(e.type==='edit'||e.type==='delete'){const now=this.current(d.kind,d.id);if(!now)throw new Error('البند ما عاد موجود');
         if(await version(d.kind,now)!==d.v)throw new Error('تغيّر عالكمبيوتر بعد ما الآيفون شافه');const ch=d.changes||{};
-        if(e.type==='delete'){({expense:()=>this.deleteExpense(d.id),electricity:()=>this.deleteReading('electricity',d.id),water:()=>this.deleteReading('water',d.id),payment:()=>this.deletePayment(d.id),obligation:()=>this.deleteObligation(d.id)}[d.kind]||(()=>{throw new Error('ما بينحذف من الآيفون')}))();return}
+        if(e.type==='delete'){({expense:()=>this.deleteExpense(d.id),electricity:()=>this.deleteReading('electricity',d.id),water:()=>this.deleteReading('water',d.id),check:()=>this.deleteCheck(d.id),payment:()=>this.deletePayment(d.id),obligation:()=>this.deleteObligation(d.id)}[d.kind]||(()=>{throw new Error('ما بينحذف من الآيفون')}))();return}
         // An edit of a reading may only add photos (no field changed); they join the reading like the add form's.
-        if(Object.keys(ch).length)({expense:()=>this.updateExpense(d.id,{...ch}),electricity:()=>this.updateReading('electricity',d.id,ch),water:()=>this.updateReading('water',d.id,ch),payment:()=>this.updatePayment(d.id,ch),period:()=>this.updatePeriod(d.id,ch),obligation:()=>this.updateObligation(d.id,ch)}[d.kind])();
-        if(d.kind==='electricity'||d.kind==='water')await this.attach(e.photos,{period_id:this.current(d.kind,d.id).period_id,[d.kind+'_id']:d.id,category:'Meter Photo'});return}
+        if(Object.keys(ch).length)({expense:()=>this.updateExpense(d.id,{...ch}),electricity:()=>this.updateReading('electricity',d.id,ch),water:()=>this.updateReading('water',d.id,ch),check:()=>this.updateCheck(d.id,ch),payment:()=>this.updatePayment(d.id,ch),period:()=>this.updatePeriod(d.id,ch),obligation:()=>this.updateObligation(d.id,ch)}[d.kind])();
+        if(d.kind==='electricity'||d.kind==='water')await this.attach(e.photos,{period_id:this.current(d.kind,d.id).period_id,[d.kind+'_id']:d.id,category:'Meter Photo'});
+        if(d.kind==='check'&&e.photos?.length){await this.attach(e.photos,{check_id:d.id,category:'Meter Photo'});this.settleCheckPhotos(d.id)}return}
       if(e.type==='gas'){this.s.run('INSERT OR IGNORE INTO gas_swaps(id,cylinder,swapped_on,price,by,created_at) VALUES(?,?,?,?,?,?)',[d.id,(d.cylinder||'المطبخ').slice(0,40),isoDay(d.swapped_on,'التاريخ'),d.price??null,d.by||'',new Date().toISOString()]);return}
       if(e.type==='shopping'){for(const op of Object.values(d.ops||{})){const old=this.s.one('SELECT updated_at FROM shopping_items WHERE id=?',[op.id]);if(old&&old.updated_at>=op.updated_at)continue;
           if(old)this.s.run(`UPDATE shopping_items SET name=COALESCE(NULLIF(?,''),name),qty=?,in_cart=?,staple=?,deleted=?,updated_at=? WHERE id=?`,[op.name||'',op.qty||'',op.in_cart?1:0,op.staple?1:0,op.deleted?1:0,op.updated_at,op.id]);
@@ -394,9 +489,11 @@ async function catalogFrom(s,old){
   const meters={electricity:await withV('electricity',s.all(`SELECT e.*,p.period_date FROM electricity e LEFT JOIN periods p ON p.id=e.period_id ORDER BY e.record_date DESC,e.id DESC`)),
     water:await withV('water',s.all(`SELECT w.*,p.period_date FROM water w LEFT JOIN periods p ON p.id=w.period_id ORDER BY w.record_date DESC,w.id DESC`))};
   for(const x of [...meters.electricity,...meters.water]){delete x.tariff_snapshot;x.closed=!!periods.find(p=>p.id===x.period_id&&p.status==='closed')}
+  // The readings between two bills, for followUp; `photos` is how many each one has.
+  const checks=new Home(s).hasChecks()?await withV('check',s.all(`SELECT id,${EDITABLE.check.join(',')},(SELECT COUNT(*) FROM attachments a WHERE a.check_id=m.id) photos FROM meter_checks m ORDER BY read_on,id`)):[];
   const items=s.all('SELECT * FROM shopping_items WHERE deleted=0 ORDER BY in_cart,updated_at DESC');
   const reports={};for(const p of periods)if(p.status==='closed')reports[String(p.id)]=monthReport(s,p.id);
-  return {...old,source:'drive',generated_at:new Date().toISOString(),periods,expenses,readings,meters,summary,obligations,archived_obligations,names,categories,avg_use,gas:gasState(s),reports,breaker:breakerSummary(s),samsung:samsungSummary(s),energy:energySummary(s),device_events:deviceEvents(s),
+  return {...old,source:'drive',generated_at:new Date().toISOString(),periods,expenses,readings,meters,checks,reading_day:Number(setting('electricity_reading_day','6'))||6,summary,obligations,archived_obligations,names,categories,avg_use,gas:gasState(s),reports,breaker:breakerSummary(s),samsung:samsungSummary(s),energy:energySummary(s),device_events:deviceEvents(s),
     shopping:{items:items.filter(x=>!x.staple),staples:items.filter(x=>x.staple),names:s.all('SELECT DISTINCT name FROM shopping_items ORDER BY name').map(x=>x.name)},
     last_electricity:s.one('SELECT record_date,main_current,roof_current,car_current FROM electricity ORDER BY record_date DESC,id DESC LIMIT 1')||{},
     last_water:s.one('SELECT record_date,roof_current,total_consumption FROM water ORDER BY record_date DESC,id DESC LIMIT 1')||{},
@@ -571,5 +668,5 @@ async function shopExchange(tok,key,cat){
   if(!listId||current!==await kvGet('shopPublished')){await putNamed(tok,folder,SHOP_LIST,listId,JSON.stringify({...(cat?.shopping||{}),updated_at:new Date().toISOString()}));await kvSet('shopPublished',current)}
   return cat}
 
-window.Direct={run,lists,liveNow,salt,shopExchange,command,fixBox,applyLive,calcElectric,calcWater,version,Store,Home,catalogFrom,libs};
+window.Direct={run,lists,liveNow,salt,shopExchange,command,fixBox,applyLive,calcElectric,calcWater,followUp,billGuess,feeRule,billChecks,measure,checkProblem,version,Store,Home,catalogFrom,libs};
 })();
