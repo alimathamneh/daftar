@@ -1,0 +1,146 @@
+// Following the electricity between two bills, as on the computer (static/js/follow.js): readings typed at the meter, what
+// home and the roof used since the last bill, and the bill itself when it arrives. The numbers come from Direct.followUp.
+// Nothing is counted in a month before its bill is approved, and a bill never changes the expenses.
+'use strict';
+const DIALS=[['main','fMain','العداد الرئيسي','رئيسي'],['roof','fRoof','عداد الروف','روف'],['car','fCar','عداد السيارة','سيارة']];
+const kw=v=>v==null?'—':`<bdi dir="ltr">${num(v,1)} kWh</bdi>`;
+const jd=(v,d=2)=>v==null?'—':`<bdi dir="ltr">${Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})} JOD</bdi>`;
+const dials=x=>DIALS.filter(([m])=>x[m]!=null).map(([m,,,n])=>`${n} ${num(x[m])}`).join(' · ');
+// The month a bill counts for is the one it covers: read on 06/01, it is month 12's (billMonth on the computer).
+const billMonth=day=>{const d=new Date(day+'T12:00:00');d.setDate(d.getDate()-15);return `${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`};
+const billPeriod=day=>(CAT?.periods||[]).find(p=>monthLabel(p.period_date)===billMonth(day))||null;
+
+// The bills and readings of the lists together with what was saved on this phone and is not uploaded yet, and where the
+// month stands. `own` holds the entries of the readings that are still only on the phone, `ch` the waiting changes.
+async function followData(){
+  const t=CAT?.tariffs?.electricity||undefined,own={},ch={},waiting=(await allEntries()).filter(e=>!e.uploaded_at&&!e.rejected).sort((a,b)=>a.created_at.localeCompare(b.created_at));
+  for(const e of waiting)if(e.type==='edit'||e.type==='delete')ch[`${e.data.kind}:${e.data.id}`]=e;
+  const used=b=>({...b,total_consumption:Math.max(Number(b.main_current)-Number(b.main_prev??b.main_current),0)});
+  const now=(kind,list,redo=x=>x)=>list.filter(x=>ch[`${kind}:${x.id}`]?.type!=='delete').map(x=>{const c=ch[`${kind}:${x.id}`];return c?redo(withChange(x,c)):x});
+  const bills=now('electricity',CAT?.meters?.electricity||[],used),checks=now('check',CAT?.checks||[]);
+  waiting.forEach((e,i)=>{const id=1e12+i;
+    if(e.type==='check'){own[id]=e;checks.push({...e.data,id,photos:e.photos.length})}
+    if(e.type==='electricity')bills.push({...used(e.data),id,period_id:e.period_id,period_date:(CAT?.periods||[]).find(p=>p.id===e.period_id)?.period_date})});
+  return {bills,checks,own,ch,tariff:t,rule:Direct.feeRule(bills),now:Direct.followUp(bills,checks,t,CAT?.reading_day||6)};
+}
+const tabs=on=>`<div class="seg">${[['read','قراءة متابعة'],['bill','نزلت الفاتورة']].map(([k,l])=>`<button type="button" data-tab="${k}" class="${on===k?'on':''}">${l}</button>`).join('')}</div>`;
+const bindTabs=()=>{sheet.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>b.dataset.tab==='read'?followScreen():billScreen());$('#closeSheet').onclick=closeSheet};
+// Boxes for the three meters, the main one on its own line. `hint` gives the small line under each.
+const dialBoxes=hint=>{const box=([m,id,n])=>`<div class="field"><label>${n}</label><input id="${id}" type="number" inputmode="decimal" step="0.001" min="0"><span class="hint" id="${id}Hint">${hint(m)}</span></div>`;
+  return `${box(DIALS[0])}<div class="row">${box(DIALS[1])}${box(DIALS[2])}</div>`};
+const lastDial=(now,m)=>[...now.readings].reverse().find(x=>x[m]!=null)?.[m]??now.start?.[m];
+
+// ---------- the list ----------
+function figures({split,total,expected,readings}){
+  const tile=(label,value,...small)=>`<div class="kpi"><small>${label}</small><b>${value}</b>${small.filter(Boolean).map(x=>`<small>${x}</small>`).join('')}</div>`;
+  if(!split&&!total)return `<p class="hint">${readings.length?'اقرأ العداد الرئيسي كمان، وبتطلع المبالغ هون.':'ما في قراءات بعد آخر فاتورة. اكتب أرقام العدادات تحت، وبيطلعلك قديش صرفت إنت وقديش صرف الروف.'}</p>`;
+  return `<div class="kpis" style="margin-bottom:6px">${tile('البيت (الشقة + السيارة)',jd(split?.cost.home),split?kw(split.used.home):'اقرأ عداد الروف مع الرئيسي',split?.used.car?`منها السيارة ${kw(split.used.car)}`:'')}
+    ${tile('الروف',jd(split?.cost.roof),split&&kw(split.used.roof))}${tile('المجموع لحد هسا',jd(total?.cost.total),total&&kw(total.used.total))}
+    ${tile('الفاتورة المتوقعة',jd(expected?.total,0),!expected?'بتبيّن بعد 3 أيام من الفاتورة':expected.home!=null&&`البيت ${jd(expected.home,0)}`,expected?.roof!=null&&`الروف ${jd(expected.roof,0)}`)}</div>
+   <p class="hint" style="margin:0">${split&&total&&split.day!==total.day?`البيت والروف لحد قراءة ${dmy(split.day)}، والمجموع لحد ${dmy(total.day)}.`:`محسوبة لحد قراءة ${dmy((total||split).day)}، ومعها حصة كل واحد من الرسوم.`}</p>`;
+}
+// One reading: its day and meters, and what home and the roof used up to it (with the cost, in the running list).
+const checkLine=(x,{own={},ch={},photos=0,cost=true}={})=>{const side=(n,k)=>`<span class="ck"><small>${n} ${kw(x.used[k])}</small>${cost?`<b>${jd(x.cost[k])}</b>`:''}</span>`;
+  return `<${cost?'button type="button"':'div'} class="line" data-ck="${x.id}"><span class="grow"><span>${dmy(x.read_on)}${photos?' 📷':''} ${own[x.id]?'<span class="st wait">بالآيفون</span>':tag(ch['check:'+x.id])}</span>
+   <small>${dials(x)}</small>${x.over?`<small style="color:var(--amber)">${x.over==='roof'?'الروف أكثر من المجموع':'السيارة أكثر من البيت'}، تأكد من الأرقام.</small>`:''}</span>
+   <span>${x.used.home==null?`<span class="ck"><small>المجموع ${kw(x.used.total)}</small>${cost?`<b>${jd(x.cost.total)}</b>`:''}</span>`:side('البيت','home')+side('الروف','roof')}</span></${cost?'button':'div'}>`};
+async function followScreen(){
+  const f=await followData(),{now}=f,s=now.start,shots=Object.fromEntries(f.checks.map(x=>[x.id,x.photos]));
+  openSheet(`${head('⚡ الكهرباء')}${tabs('read')}
+   <div class="card"><h2 style="margin-bottom:2px">${now.bill_day?`شهر ${billMonth(now.bill_day)}`:'متابعة الكهرباء'}</h2>
+    <p class="hint" style="margin:0 0 10px">${s?.bill_id?`من فاتورة ${dmy(s.day)} · الفاتورة الجاي بتنقرأ حوالي ${dmy(now.bill_day)}`:'ما في فاتورة لسا، فالحساب من أول قراءة.'}</p>${figures(now)}</div>
+   <div class="card"><h2>قراءة جديدة</h2>${dialBoxes(m=>{const v=lastDial(now,m);return v==null?'':`آخر رقم: <span class="num">${num(v)}</span>`})}
+    <div class="field"><label>تاريخ القراءة</label><input id="fDate" type="date" max="${today()}" value="${today()}"></div>
+    <div id="readWarn" class="warn" style="margin-bottom:10px"></div>
+    ${photoBlock('صور العدادات (اختياري)')}
+    <p class="hint" style="margin-top:0">اكتب العدادات اللي قرأتها واترك الباقي فاضي. القراءات بتضل هون، وما بينحسب شي قبل ما تعتمد الفاتورة. من الصور بتضل صور آخر قراءة بس، وبتنضاف للفاتورة لما تعتمدها.</p>
+    <button class="btn" id="saveBtn">احفظ القراءة</button></div>
+   ${now.readings.length?`<div class="card"><div class="sub">القراءات من آخر فاتورة</div>${[...now.readings].reverse().map(x=>checkLine(x,{...f,photos:shots[x.id]})).join('')}
+    <p class="hint">المبالغ مجموعة من الفاتورة لحد يوم القراءة. اكبس على القراءة عشان تصلّحها أو تحذفها.</p></div>`:''}`);
+  bindTabs();bindPhotos();drawPhotos();
+  for(const [m,id] of DIALS)photoNumber(id,lastDial(now,m),CAT?.avg_use?.[m]);
+  // A digit too many (typed or read from a photo) shows as far more than the usual use.
+  sheet.querySelectorAll('input[type=number]').forEach(i=>i.addEventListener('input',()=>{$('#readWarn').textContent=DIALS.flatMap(([m,id,n])=>{const v=numv(id),avg=CAT?.avg_use?.[m],use=v-s?.[m];
+    return v!=null&&s?.[m]!=null&&avg>0&&use>2*avg?[`${n}: ${Math.round(use)} kWh من آخر فاتورة، أكثر من ضعف المعدّل (${Math.round(avg)}). تأكد من الرقم.`]:[]}).join(' ')}));
+  $('#saveBtn').onclick=async()=>{
+    const btn=$('#saveBtn'),data={read_on:val('fDate'),main:numv('fMain'),roof:numv('fRoof'),car:numv('fCar')};btn.disabled=true;
+    const {bills,checks}=await followData(),why=Direct.checkProblem(bills,checks,data);if(why){btn.disabled=false;$('#readWarn').textContent=why;return toast(why,true)}
+    await putEntry(newEntry('check',data));dropPhotos();await followScreen();sheet.scrollTop=0;toast('انحفظت القراءة ✓ وبتضل هون لحد ما تنزل الفاتورة');
+    // Once uploaded, the list shows it like the others, unless another reading is being typed by then.
+    await syncNow('follow');if($('[data-tab="read"].on')&&!PHOTOS.length&&DIALS.every(([,id])=>!val(id)))followScreen()};
+  sheet.querySelectorAll('[data-ck]').forEach(b=>b.onclick=async()=>{const id=Number(b.dataset.ck);if(!f.own[id])return editRecord('check',id,followScreen);
+    const e=(await allEntries()).find(x=>x.id===f.own[id].id);if(!e||e.uploaded_at)return followScreen();
+    if(inFlight.has(e.id))return toast('عم تنرفع هلأ، جرّب بعد لحظة');
+    if(confirm(`قراءة ${dmy(e.data.read_on)} لسا ما انرفعت. تحذفها؟`)){await delEntry(e.id);followScreen()}});
+}
+
+// ---------- the bill ----------
+async function billScreen(){
+  const f=await followData(),{now,bills,tariff,rule}=f,month=billPeriod(now.bill_day||today()),label=billMonth(now.bill_day||today()),open=openPeriods(),ready=month&&month.status!=='closed';
+  const shots=now.readings.some(x=>f.checks.find(c=>c.id===x.id)?.photos),period=()=>open.find(p=>String(p.id)===val('fPeriod')),any=(id,l)=>`<div class="field"><label>${l}</label><input id="${id}" type="number" inputmode="decimal" step="0.001" min="0"></div>`;
+  openSheet(`${head('⚡ الكهرباء')}${tabs('bill')}
+   <div class="card"><h2 style="margin-bottom:2px">فاتورة الكهرباء</h2><p class="hint" id="billFrom" style="margin:0 0 10px"></p>
+    ${any('fInvoice','مبلغ الفاتورة (JOD)')}
+    <div class="row"><div class="field"><label>لشهر</label><select id="fPeriod">${ready?'':'<option value="">اختار الشهر</option>'}${open.map(p=>`<option value="${p.id}" ${ready&&p===month?'selected':''}>${monthLabel(p.period_date)}</option>`).join('')}</select></div>
+     <div class="field"><label>تاريخ القراءة</label><input id="fDate" type="date"></div></div>
+    ${dialBoxes(()=>'')}
+    <div id="billCheck"></div><div id="calcBox" style="margin-bottom:10px"></div>
+    <details class="more"><summary>تفاصيل أكثر: الرسوم، الكيلومترات، ملاحظات</summary>
+     <div class="row">${any('fFees','الرسوم')}${any('fKm','كيلومترات السيارة')}</div><p class="hint" style="margin-top:0">الرسوم بتنحسب من المبلغ، إلا إذا كتبتها بإيدك.</p>
+     <div class="field"><label>تاريخ الفاتورة</label><input id="fBill" type="date" value="${today()}"></div><div class="field"><label>ملاحظات</label><input id="fNotes"></div></details>
+    ${photoBlock('صور العدادات والفاتورة')}${shots?'<p class="hint" style="margin-top:0">📷 صور آخر قراءة بتنضاف للفاتورة لحالها.</p>':''}
+    <button class="btn" id="saveBtn" disabled></button><p class="hint" style="text-align:center;margin-bottom:0">المصاريف ما بتتغيّر لما تعتمد الفاتورة.</p></div>`);
+  bindTabs();bindPhotos();drawPhotos();
+  let feesTyped=false,filled={},prev={},from=null;
+  // What the form starts from: the running list for the month being followed, the bill before it for any other month.
+  const numbers=()=>{const p=period();
+    if(!p||p===month){const day=[now.bill_day||today(),today()].sort()[0],read=now.bill?.read_on;
+      return {prev:now.start||{},from:now.bill,fDate:read>day?read:day,fMain:now.bill?.main?.value,fRoof:now.bill?.roof?.value,fCar:now.bill?.car?.value??now.start?.car}}
+    const b=bills.filter(x=>x.period_date&&x.period_date<p.period_date).sort((a,b)=>b.period_date.localeCompare(a.period_date)||String(b.record_date).localeCompare(String(a.record_date)))[0]||{};
+    const [m,y]=monthLabel(p.period_date).split('/').map(Number),n=Math.max(1,Math.min(28,CAT?.reading_day||6));   // read in the month after it
+    return {prev:{main:b.main_current,roof:b.roof_current,car:b.car_current},from:null,fDate:`${m===12?y+1:y}-${String(m%12+1).padStart(2,'0')}-${String(n).padStart(2,'0')}`,fCar:b.car_current}};
+  const fill=()=>{const n=numbers();   // what was typed over the numbers stays
+    for(const id of ['fDate','fMain','fRoof','fCar'])if(val(id)===String(filled[id]??''))$('#'+id).value=n[id]??'';
+    filled=n;prev=n.prev;from=n.from;$('#billFrom').textContent=from?`أرقام العدادات من قراءة ${dmy(from.read_on)}. اكتب مبلغ الفاتورة بس.`:'اكتب أرقام العدادات ومبلغ الفاتورة.';
+    for(const [m,id] of DIALS){const at=from?.[m]?.on;$(`#${id}Hint`).innerHTML=`السابقة: <span class="num">${num(prev[m])}</span>${from&&!at?' · ما انقرأ بعدها':at&&at!==from.read_on?` · الحالي من قراءة ${dmy(at)}`:''}`}
+    calc()};
+  let ok=false;
+  const calc=()=>{
+    const p=period(),name=p?monthLabel(p.period_date):label,typed=numv('fMain')!=null&&numv('fRoof')!=null,amount=numv('fInvoice')>0,out=[];ok=false;
+    const warn=(text,main)=>out.push(`<div class="syncbar"><span>${text}</span>${main==null?'':`<button type="button" class="btn" id="useMain">استعمل <bdi>${num(main,0)}</bdi></button>`}</div>`);
+    if(!p)warn(month?.status==='closed'?`شهر ${label} مسكّر. افتحه من الكمبيوتر أول، أو اختار شهر ثاني.`:`شهر ${label} لسا مش مفتوح. افتحه من الكمبيوتر أول وحدّث القوائم، وقراءاتك بتضل محفوظة.`);
+    else if(bills.some(b=>b.period_id===p.id&&Number(b.invoice_amount)>0))warn(`شهر ${name} إله فاتورة محفوظة. إذا بدك تصلّحها، افتحها من "القراءات".`);
+    let c=null,main=null;
+    if(typed||(amount&&prev.main!=null)){
+      const d={main_prev:prev.main,main_current:numv('fMain'),roof_prev:prev.roof,roof_current:numv('fRoof'),car_prev:prev.car,car_current:numv('fCar')??prev.car,invoice_amount:numv('fInvoice')};
+      const g=feesTyped?null:Direct.billGuess(d,tariff,rule),fees=g?g.fees:numv('fFees')||0;c=Direct.calcElectric({...d,fees},tariff);
+      if(g)$('#fFees').value=amount&&typed?g.fees:'';
+      if(g&&!amount)out.push(`<p class="hint">حسب القراءات الفاتورة لازم تطلع حوالي ${jd(g.amount)}.</p>`);
+      else if(g?.fits&&c.valid&&typed)out.push(`<p class="hint" style="color:var(--green)">✓ الرسوم ${jd(g.fees,3)}، والمبلغ راكب على القراءات.</p>`);
+      else if(g&&!g.fits){main=g.main;warn((typed?`المبلغ مش راكب على القراءات: الرسوم بتطلع ${jd(g.fees,3)}، والعادي حوالي ${jd(g.usual,3)}. `:'')+(main==null?'تأكد من الأرقام.':'إذا المبلغ صح، العداد الرئيسي لازم يكون هيك:'),main)}
+      if(typed){const line=(n,use,cost)=>row(n,`${use==null?'':`${num(use,1)} kWh · `}${Number(cost).toFixed(3)} JOD`);
+        $('#calcBox').innerHTML=`<div class="card" style="padding:10px 14px;margin:0"><b>🧮 الحساب</b>${line('الشقة',c.home_consumption,c.home_amount)}${line('السيارة',c.car_consumption,c.car_amount)}${line('الروف',c.roof_consumption,c.roof_amount)}${line('الرسوم (مقسومة نصين)',null,fees)}${line('<b>المجموع</b>',c.total_consumption,c.apartment_amount+c.roof_amount)}
+          ${amount&&!c.valid?line('<span style="color:var(--amber)">الفرق عن الفاتورة</span>',null,c.check_diff):''}${tariff?'':'<small class="hint">بالتعرفة الافتراضية. حدّث القوائم من Drive لتاخذ تعرفتك.</small>'}</div>`}
+    }
+    if(!typed)$('#calcBox').innerHTML='';
+    $('#billCheck').innerHTML=out.join('');
+    // The reading was taken after the company's: the bill ended on its usual day.
+    if(main!=null)$('#useMain').onclick=()=>{$('#fMain').value=main;if(from&&from.read_on>now.bill_day&&main<from.main?.value&&val('fDate')===from.read_on)$('#fDate').value=now.bill_day;calc()};
+    ok=!!(p&&typed&&amount&&val('fDate'));$('#saveBtn').disabled=!ok;$('#saveBtn').textContent=`${typed&&amount&&!c.valid?'احفظها مسودة لشهر':'اعتمدها لشهر'} ${name}`};
+  sheet.querySelectorAll('input[type=number]').forEach(i=>i.addEventListener('input',()=>{if(i.id==='fFees')feesTyped=val('fFees')!=='';calc()}));
+  $('#fPeriod').onchange=fill;$('#fDate').onchange=()=>{const b=billPeriod(val('fDate'));if(open.includes(b)&&String(b.id)!==val('fPeriod')){$('#fPeriod').value=b.id;fill()}else calc()};
+  fill();for(const [m,id] of DIALS)photoNumber(id,prev[m],CAT?.avg_use?.[m]);
+  $('#saveBtn').onclick=()=>{if(!ok)return;if(!PHOTOS.length&&!shots&&!confirm('ما في صورة للعداد. تحفظ بدون صورة؟'))return;$('#saveBtn').disabled=true;
+    save('electricity',{approve:true,record_date:val('fDate'),bill_date:val('fBill')||val('fDate'),main_prev:prev.main??0,main_current:numv('fMain'),roof_prev:prev.roof??0,roof_current:numv('fRoof'),car_prev:prev.car??0,car_current:numv('fCar')??prev.car??0,
+      invoice_amount:numv('fInvoice'),fees:numv('fFees')||0,car_km:numv('fKm'),notes:val('fNotes')},val('fPeriod'))};
+}
+
+// ---------- in the readings screen ----------
+// The month being followed, on top of the bills.
+async function followCard(){const {now}=await followData(),{split,total,expected}=now,line=(n,kwh,cost)=>`<div class="line"><span class="grow"><span>${n}</span></span><b>${kwh==null?'':kw(kwh)+' · '}${cost}</b></div>`;
+  return `<div class="card"><div class="sub">${now.bill_day?`شهر ${billMonth(now.bill_day)} لحد هسا`:'متابعة الكهرباء'}</div>
+   ${split?line('البيت (مع السيارة)',split.used.home,jd(split.cost.home))+line('الروف',split.used.roof,jd(split.cost.roof)):total?line('المجموع',total.used.total,jd(total.cost.total)):'<p class="hint" style="margin-top:0">ما في قراءات بعد آخر فاتورة.</p>'}
+   ${expected?line('الفاتورة المتوقعة',null,jd(expected.total,0)):''}<button type="button" class="btn soft" id="goFollow" style="margin-top:8px">➕ قراءة جديدة أو فاتورة</button></div>`}
+// The readings that led to a saved bill: what each had used by then.
+function billReadings(x){const list=Direct.measure({main:x.main_prev,roof:x.roof_prev,car:x.car_prev},Direct.billChecks(CAT?.meters?.electricity||[],CAT?.checks||[],x.id),null);
+  return list.length?`<div class="card"><div class="sub">القراءات اللي قبل هالفاتورة</div>${list.reverse().map(c=>checkLine(c,{cost:false})).join('')}</div>`:''}
