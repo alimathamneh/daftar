@@ -48,10 +48,10 @@ async function renderHome(){
   const en=CAT?.energy,devs=en?.devices||[],running=devs.filter(deviceRunning).length;
   if($('#openAC')){$('#openAC').classList.toggle('hidden',!devs.length);if(devs.length)$('#acInfo').textContent=running?`${running} شغّال هلأ`:'كلهم واقفين'}
   if($('#openEnergy')){$('#openEnergy').classList.toggle('hidden',!en?.devices?.length);if(en?.devices?.length)$('#energyInfo').textContent=`هالشهر ${num(en.month_kwh,1)} kWh`}
-  const title=e=>{const d=e.data||{};if(e.type==='edit'||e.type==='delete')return `${TYPES[e.type].name}: ${d.label||''}`;if(e.type==='expense')return `${d.mode==='pay'?'دفعة: ':''}${d.name||'مصروف'}`;if(e.type==='payment')return d.obligation_name||'دفعة قسط';if(e.type==='obligation')return `${TYPES.obligation.name}: ${d.name||''}`;return TYPES[e.type].name};
-  const sub=e=>{const d=e.data||{};if(e.rejected)return `<span style="color:var(--red)">${esc(e.rejected)}</span>`;if(e.type==='gas')return esc(`${d.cylinder} · ${dmy(d.swapped_on)}`);if(e.type==='edit')return esc(Object.keys(d.changes||{}).length+' حقول تغيّرت');if(e.type==='delete')return esc(KIND_AR[d.kind]||'');const amt=e.type==='obligation'?money(d.total_amount):d.amount?money(d.amount):e.type==='electricity'?`رئيسي ${d.main_current??'—'}`:`روف ${d.roof_current??'—'}`;
-    const ph=(e.photos?.length||e.photo_count)?` · 📷 ${e.photos?.length||e.photo_count}`:'';return `<span class="num">${esc(amt)}</span>${e.period_label?' · '+esc(e.period_label):''}${ph}`};
-  $('#list').innerHTML=list.length?list.slice(0,40).map(e=>`<div class="it"><span class="ai ${TYPES[e.type].cls}" style="background:${{expense:'#f1edff',electricity:'#fff3df',water:'#e6f2ff',payment:'#e6f6ef',obligation:'#e6f6ef'}[e.type]||'#eef0ff'}">${TYPES[e.type].icon}</span>
+  const title=e=>{const d=e.data||{};if(e.type==='edit'||e.type==='delete')return `${TYPES[e.type].name}: ${d.label||''}`;if(e.type==='expense')return `${d.mode==='pay'?'دفعة: ':''}${d.name||'مصروف'}`;if(e.type==='payment')return d.obligation_name||'دفعة قسط';if(e.type==='obligation')return `${TYPES.obligation.name}: ${d.name||''}`;if(e.type==='electricity'&&d.approve)return 'فاتورة كهرباء';return TYPES[e.type].name};
+  const sub=e=>{const d=e.data||{};if(e.rejected)return `<span style="color:var(--red)">${esc(e.rejected)}</span>`;if(e.type==='gas')return esc(`${d.cylinder} · ${dmy(d.swapped_on)}`);if(e.type==='edit')return esc(Object.keys(d.changes||{}).length+' حقول تغيّرت');if(e.type==='delete')return esc(KIND_AR[d.kind]||'');const amt=e.type==='check'?dials(d):e.type==='electricity'&&d.approve?money(d.invoice_amount):e.type==='obligation'?money(d.total_amount):d.amount?money(d.amount):e.type==='electricity'?`رئيسي ${d.main_current??'—'}`:`روف ${d.roof_current??'—'}`;
+    const ph=(e.photos?.length||e.photo_count)?` · 📷 ${e.photos?.length||e.photo_count}`:'';return `<span class="${e.type==='check'?'':'num'}">${esc(amt)}</span>${e.type==='check'?' · '+dmy(d.read_on):''}${e.period_label?' · '+esc(e.period_label):''}${ph}`};
+  $('#list').innerHTML=list.length?list.slice(0,40).map(e=>`<div class="it"><span class="ai ${TYPES[e.type].cls}" style="background:${{expense:'#f1edff',electricity:'#fff3df',check:'#fff3df',water:'#e6f2ff',payment:'#e6f6ef',obligation:'#e6f6ef'}[e.type]||'#eef0ff'}">${TYPES[e.type].icon}</span>
     <div class="grow"><b>${esc(title(e))}</b><small>${sub(e)}</small></div>${phoneState(e)}<button class="del" data-del="${e.id}" aria-label="حذف">🗑</button></div>`).join('')
     :'<div class="empty">لسا ما سجّلت شي.</div>';
   $('#list').querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{const e=list.find(x=>x.id===b.dataset.del);
@@ -72,7 +72,7 @@ function net(){const on=navigator.onLine;document.querySelectorAll('[data-net]')
 addEventListener('online',net);addEventListener('offline',net);
 
 document.querySelectorAll('[data-form]').forEach(b=>b.onclick=()=>{if(!CAT)toast('ما في قوائم لسا. حدّثها من Drive لما يصير عندك نت.',true);
-  ({expense:expenseForm,electricity:()=>readingForm('electricity'),water:()=>readingForm('water'),payment:paymentForm})[b.dataset.form]()});
+  ({expense:expenseForm,electricity:()=>followScreen(),water:waterForm,payment:paymentForm})[b.dataset.form]()});
 $('#openView').onclick=viewScreen;
 // Guarded: right after an update the phone can briefly have the new code with the old page.
 $('#openMeters')&&($('#openMeters').onclick=()=>metersScreen());$('#openDebts')&&($('#openDebts').onclick=debtsScreen);$('#openAC')&&($('#openAC').onclick=()=>devicesScreen());$('#openEnergy')&&($('#openEnergy').onclick=()=>energyScreen());$('#openShop').onclick=shoppingScreen;$('#openGas').onclick=gasScreen;$('#uploadBtn').onclick=e=>withBusy(e.currentTarget,()=>upload());$('#syncBtn').onclick=e=>withBusy(e.currentTarget,()=>upload());
@@ -88,7 +88,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
   if(qs.has('shop')||qs.has('cid'))history.replaceState(null,'',appUrl());
   MODE=await kvGet('mode')||'full';MYNAME=await kvGet('myName')||'';
   if(MODE==='shop'){SHOPDATA=await kvGet('shopData');SHOPOPS=await kvGet('shopOps')||[];await shoppingScreen()}else await renderHome();
-  const next=await takeRedirect();if(next==='upload')await upload();else if(next==='refresh')await refreshCatalog();else if(next==='shopsync')await withBusy(null,()=>sharedSync(true));
+  const next=await takeRedirect();if(next==='upload')await upload();else if(next==='follow'){await followScreen();await upload();await followScreen()}else if(next==='refresh')await refreshCatalog();else if(next==='shopsync')await withBusy(null,()=>sharedSync(true));
   autoSync(true);
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
