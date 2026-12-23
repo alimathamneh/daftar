@@ -8,9 +8,10 @@ const FORMS={
   expense:[['name','اسم المصروف','text'],['category','الفئة','text'],['section','القسم','section'],['budget','الميزانية','num'],['actual','الفعلي','num'],['paid_amount','المدفوع','num'],['status','الحالة','status'],['payment_date','تاريخ الدفع','date'],['notes','ملاحظات','text']],
   electricity:[['record_date','تاريخ القراءة','date'],['bill_date','تاريخ الفاتورة','date'],['main_current','العداد الرئيسي','num'],['roof_current','عداد الروف','num'],['car_current','عداد السيارة','num'],['car_km','كيلومترات السيارة','num'],['invoice_amount','إجمالي الفاتورة','num'],['fees','الرسوم','num'],['notes','ملاحظات','text']],
   water:[['record_date','تاريخ القراءة','date'],['bill_date','تاريخ الفاتورة','date'],['total_consumption','استهلاك الفاتورة (م³)','num'],['roof_current','عداد الروف','num'],['invoice_amount','إجمالي الفاتورة','num'],['notes','ملاحظات','text']],
+  check:[['main','العداد الرئيسي','num'],['roof','عداد الروف','num'],['car','عداد السيارة','num'],['read_on','تاريخ القراءة','date']],
   payment:[['amount','المبلغ','num'],['paid_on','تاريخ الدفع','date'],['notes','ملاحظات','text']],
   period:[['salary','الدخل / الراتب','num'],['notes','ملاحظات الشهر','text']]};
-const KIND_AR={expense:'مصروف',electricity:'قراءة كهرباء',water:'قراءة مياه',payment:'دفعة قسط',period:'الشهر',obligation:'دين أو قسط'};
+const KIND_AR={expense:'مصروف',electricity:'قراءة كهرباء',check:'قراءة متابعة',water:'قراءة مياه',payment:'دفعة قسط',period:'الشهر',obligation:'دين أو قسط'};
 let VIEW={pid:null,filter:'all',cat:''};
 async function pendingChanges(){const m={};for(const e of await allEntries())if(!e.uploaded_at&&(e.type==='edit'||e.type==='delete'))m[e.data.kind+':'+e.data.id]=e;return m}
 const withChange=(rec,ch)=>ch&&ch.type==='edit'?{...rec,...ch.data.changes}:rec;
@@ -159,7 +160,7 @@ async function paymentsScreen(oid){
   sheet.querySelectorAll('[data-pay]').forEach(b=>b.onclick=()=>editRecord('payment',b.dataset.pay,o));
 }
 function findRecord(kind,id){const pid=String(VIEW.pid),eq=x=>String(x.id)===String(id);
-  if(kind==='expense')return (CAT.expenses?.[pid]||[]).find(eq);if(kind==='period')return (CAT.periods||[]).find(eq);
+  if(kind==='expense')return (CAT.expenses?.[pid]||[]).find(eq);if(kind==='period')return (CAT.periods||[]).find(eq);if(kind==='check')return (CAT.checks||[]).find(eq);
   if(kind==='payment')for(const o of [...(CAT.obligations||[]),...(CAT.archived_obligations||[])]){const p=(o.payments||[]).find(eq);if(p)return {...p,_ob:o}}
   return (CAT.readings?.[pid]?.[kind]||[]).find(eq)||(CAT.meters?.[kind]||[]).find(eq)}
 // backTo: the screen to go back to after saving (the readings or debts screens pass their own).
@@ -167,9 +168,9 @@ async function editRecord(kind,id,backTo){
   const rec=findRecord(kind,id);if(!rec)return toast('ما لقيت البند',true);
   const ch=await pendingChanges(),old=ch[kind+':'+id],cur=withChange(rec,old),auto=kind==='expense'&&rec.auto_calculated;
   // Readings take more photos when edited (meter or bill); an edit not uploaded yet keeps its photos in the new one.
-  const pics=kind==='electricity'||kind==='water',kept=pics&&old?.type==='edit'?old.photos||[]:[];
+  const pics=['electricity','water','check'].includes(kind),kept=pics&&old?.type==='edit'?old.photos||[]:[];
   PHOTOS.forEach(p=>URL.revokeObjectURL(p.url));PHOTOS=[];
-  const label=kind==='expense'?rec.name:kind==='period'?`شهر ${monthLabel(rec.period_date)}`:kind==='payment'?`${rec._ob?.name||'دفعة'} · ${dmy(rec.paid_on)}`:`${KIND_AR[kind]} · ${dmy(rec.record_date)}`;
+  const label=kind==='expense'?rec.name:kind==='period'?`شهر ${monthLabel(rec.period_date)}`:kind==='payment'?`${rec._ob?.name||'دفعة'} · ${dmy(rec.paid_on)}`:`${KIND_AR[kind]} · ${dmy(rec.record_date||rec.read_on)}`;
   const input=([k,l,t])=>{const v=cur[k]??'',dis=auto&&['name','actual','category'].includes(k)?'disabled':'';
     if(t==='section')return `<div class="field"><label>${l}</label><select id="e_${k}">${Object.entries(SECTIONS_AR).map(([a,b])=>`<option value="${a}" ${(v||'auto')===a?'selected':''}>${b}</option>`).join('')}</select></div>`;
     if(t==='status')return `<div class="field"><label>${l}</label><select id="e_${k}">${['Paid','Unpaid','Partial','Not Due'].map(s=>`<option value="${s}" ${v===s?'selected':''}>${STATUS[s][0]}</option>`).join('')}</select></div>`;
@@ -187,14 +188,15 @@ async function editRecord(kind,id,backTo){
   const back=typeof backTo==='function'?backTo:()=>{kind==='payment'?paymentsScreen(rec._ob.id):viewScreen()};
   const queue=async(type,data)=>{if(old)await delEntry(old.id);
     const photos=type==='edit'?[...kept,...PHOTOS.map(p=>({blob:p.blob,name:p.name}))]:[];
-    await putEntry({id:crypto.randomUUID(),type,created_at:new Date().toISOString(),period_id:kind==='payment'?null:Number(kind==='period'?rec.id:VIEW.pid),period_label:periodLabel(VIEW.pid),
+    await putEntry({id:crypto.randomUUID(),type,created_at:new Date().toISOString(),period_id:kind==='payment'||kind==='check'?null:Number(kind==='period'?rec.id:VIEW.pid),period_label:kind==='check'?'':periodLabel(VIEW.pid),
       data:{kind,id:Number(id),v:rec.v,label,...data},photos});PHOTOS.forEach(p=>URL.revokeObjectURL(p.url));PHOTOS=[];
     toast(type==='delete'?'انحفظ طلب الحذف ✓':'انحفظ التعديل ✓');back();syncNow()};
-  $('#eSave').onclick=()=>{const changes={};
+  $('#eSave').onclick=async()=>{const changes={};
     for(const [k,,t] of FORMS[kind]){const el=$('#e_'+k);if(!el||el.disabled)continue;let v=el.value.trim();if(t==='num')v=v===''?null:Number(v);if(t==='date'&&v==='')v=null;
       const before=t==='section'?(rec[k]||'auto'):rec[k]??null,same=t==='num'?(before===null?v===null:v!==null&&Math.abs(Number(before)-v)<0.0005):String(before??'').slice(0,t==='date'?10:undefined)===String(v??'');
       if(!same)changes[k]=v}
     if(!Object.keys(changes).length&&!PHOTOS.length)return old?toast('ما في تغيير جديد'):toast('ما غيّرت شي');   // photos alone are an edit
+    if(kind==='check'){const f=await followData(),why=Direct.checkProblem(f.bills,f.checks,{...rec,...changes},rec.id);if(why)return toast(why,true)}
     // The same rule as the program: paid can't be more than actual (an empty actual takes the budget when Paid).
     if(kind==='expense'){const after={...rec,...changes};let actual=Number(after.actual||0);const paid=Number(after.paid_amount||0);
       if(after.status==='Paid'&&actual<=0&&!rec.auto_calculated)actual=Number(after.budget||0);
@@ -211,10 +213,10 @@ const row=(a,b,cls='')=>`<div class="line ${cls}"><span class="grow"><span>${a}<
 async function metersScreen(kind=METERS){
   if(!CAT)return toast('حدّث القوائم من Drive أول',true);
   if(!CAT.meters)return toast('حدّث القوائم من Drive عشان توصل القراءات',true);
-  METERS=kind;const el=kind==='electricity',list=CAT.meters[kind]||[],unit=el?'kWh':'م³',ch=await pendingChanges();
+  METERS=kind;const el=kind==='electricity',list=CAT.meters[kind]||[],unit=el?'kWh':'م³',ch=await pendingChanges(),following=el?await followCard():'';
   const total=x=>Number(x.apartment_amount||0)+Number(x.roof_amount||0);
   openSheet(`${head('القراءات')}
-   <div class="seg"><button type="button" data-k="electricity" class="${el?'on':''}">⚡ الكهرباء</button><button type="button" data-k="water" class="${el?'':'on'}">💧 المياه</button></div>
+   <div class="seg"><button type="button" data-k="electricity" class="${el?'on':''}">⚡ الكهرباء</button><button type="button" data-k="water" class="${el?'':'on'}">💧 المياه</button></div>${following}
    <div class="card">${list.length?list.map((x,i)=>{const prev=list[i+1],c=ch[kind+':'+x.id],d=prev?Number(x.total_consumption||0)-Number(prev.total_consumption||0):null;
      const arrow=d==null||Math.abs(d)<0.0005?'':` <small style="color:${d>0?'var(--red)':'var(--green)'}">${d>0?'↑':'↓'} ${num(Math.abs(d),1)}</small>`;
      return `<button class="line ${c?.type==='delete'?'gone':''}" data-m="${x.id}"><span class="grow"><span>${dmy(x.record_date)}${x.period_date?` · شهر ${esc(monthLabel(x.period_date))}`:''} ${tag(c)}</span>
@@ -222,6 +224,7 @@ async function metersScreen(kind=METERS){
      :'<div class="empty">ما في قراءات.</div>'}</div>
    <p class="hint" style="text-align:center">السهم بيقارن الاستهلاك مع القراءة اللي قبلها.</p>`);
   $('#closeSheet').onclick=closeSheet;
+  if(el)$('#goFollow').onclick=followScreen;
   sheet.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>metersScreen(b.dataset.k));
   sheet.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>meterDetail(kind,b.dataset.m));
 }
@@ -241,7 +244,7 @@ function meterDetail(kind,id){
   const diff=Number(x.validation_diff||0);
   openSheet(`${head(el?'⚡ قراءة كهرباء':'💧 قراءة مياه')}
    <div class="card">${row('تاريخ القراءة',dmy(x.record_date))}${row('تاريخ الفاتورة',dmy(x.bill_date))}${x.period_date?row('الشهر',esc(monthLabel(x.period_date))):''}${row('الحالة',badge(x.status))}</div>
-   ${body}
+   ${body}${el?billReadings(x):''}
    <div class="card"><div class="sub">الفاتورة</div>${row('مبلغ الفاتورة',x.invoice_amount?money(x.invoice_amount):'—')}${x.invoice_amount?row(Math.abs(diff)>0.01?'<span style="color:var(--amber)">الفرق عن الحساب</span>':'الفرق عن الحساب',money(diff)):''}
      ${x.notes?`<p class="hint">${esc(x.notes)}</p>`:''}</div>
    ${x.closed?'<p class="warn">هالشهر مسكّر، فالقراءة ما بتتعدّل من هون.</p>':'<button class="btn" id="mEdit">✏️ عدّل أو احذف</button>'}
