@@ -1,10 +1,16 @@
 // Month picker, photos and meter OCR, and the add forms (expense, water, payment).
 'use strict';
 // ---------- months, lists and labels ----------
-function monthLabel(s){if(!s)return '—';const y0=+s.slice(0,4),m0=+s.slice(5,7),day=+s.slice(8,10),start=CAT?.month_start_day||25;let y=y0,m=m0;if(day>=start){m++;if(m>12){m=1;y++}}return `${String(m).padStart(2,'0')}/${y}`}
+// A month is named by its own first day: one that starts on the 15th or later (25/12, the salary day) is the next one, 01.
+// The settings have no say in it (the same rule as server/months.py on the computer).
+function monthLabel(s){if(!s)return '—';let y=+s.slice(0,4),m=+s.slice(5,7);if(+s.slice(8,10)>=15&&++m>12){m=1;y++}return `${String(m).padStart(2,'0')}/${y}`}
 const openPeriods=()=>(CAT?.periods||[]).filter(p=>p.status!=='closed');
 function periodSelect(id='fPeriod'){const ps=openPeriods();if(!ps.length)return `<div class="warn" style="margin-bottom:12px">ما في شهر مفتوح بالقوائم. حدّث القوائم من Drive، أو افتح شهر عالكمبيوتر.</div><input type="hidden" id="${id}" value="">`;
   return `<div class="field"><label>الشهر</label><select id="${id}">${ps.map(p=>`<option value="${p.id}">${monthLabel(p.period_date)}</option>`).join('')}</select></div>`}
+// The categories written in the computer's settings. A record keeps its own even when it is no longer in the list.
+const catList=()=>CAT?.categories?.length?CAT.categories:['أخرى'];
+const defaultCat=()=>catList().find(c=>c==='أخرى'||c==='Other')||catList()[0];
+const catOptions=own=>(!own||catList().includes(own)?catList():[own,...catList()]).map(c=>`<option ${c===own?'selected':''}>${esc(c)}</option>`).join('');
 const periodLabel=id=>{const p=(CAT?.periods||[]).find(x=>String(x.id)===String(id));return p?monthLabel(p.period_date):''};
 
 // ---------- photos: shrunk on the phone so uploads stay small ----------
@@ -68,11 +74,11 @@ async function save(type,data,periodId){
 }
 
 function expenseForm(){
-  let mode='new';
+  let mode='new',picked=false;
   openSheet(`${head('مصروف')}<div class="card">${periodSelect()}
    <div class="seg"><button type="button" class="on" data-mode="new">مصروف جديد</button><button type="button" data-mode="pay">دفعة على مصروف</button></div>
    <div id="newBox"><div class="field"><label>اسم المصروف</label><input id="fName" list="names" autocomplete="off"><datalist id="names">${(CAT?.names||[]).map(n=>`<option value="${esc(n.name)}">`).join('')}</datalist></div>
-     <div class="row"><div class="field"><label>الفئة</label><input id="fCat" list="cats" autocomplete="off"><datalist id="cats">${(CAT?.categories||[]).map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div>
+     <div class="row"><div class="field"><label for="fCat">الفئة</label><select id="fCat">${catOptions(defaultCat())}</select></div>
      <div class="field"><label>القسم</label><select id="fSection"><option value="auto">تلقائي</option><option value="apartment">الشقة</option><option value="car">السيارة</option><option value="roof">الروف</option></select></div></div></div>
    <div id="payBox" class="hidden"><div class="field"><label>المصروف</label><select id="fExpense"></select></div></div>
    <div class="row"><div class="field"><label>المبلغ (JOD)</label><input id="fAmount" type="number" inputmode="decimal" step="0.001"></div><div class="field"><label>التاريخ</label><input id="fDate" type="date" value="${today()}"></div></div>
@@ -86,11 +92,12 @@ function expenseForm(){
   sheet.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;sheet.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('on',x===b));
     $('#newBox').classList.toggle('hidden',mode!=='new');$('#payBox').classList.toggle('hidden',mode!=='pay');$('#paidRow').classList.toggle('hidden',mode!=='new');fillExpenses()});
   $('#fPeriod')?.addEventListener('change',fillExpenses);$('#fExpense').onchange=()=>{const o=$('#fExpense').selectedOptions[0];if(o?.dataset.rem)$('#fAmount').value=o.dataset.rem};
-  $('#fName').onchange=()=>{const n=(CAT?.names||[]).find(x=>x.name===val('fName'));if(n){if(!val('fCat'))$('#fCat').value=n.category||'';if(n.section)$('#fSection').value=n.section}};
+  $('#fName').onchange=()=>{const n=(CAT?.names||[]).find(x=>x.name===val('fName'));if(n){if(!picked&&n.category)$('#fCat').innerHTML=catOptions(n.category);if(n.section)$('#fSection').value=n.section}};
+  $('#fCat').onchange=()=>{picked=true};   // chosen by hand: a known name no longer changes it
   bindPhotos();$('#closeSheet').onclick=closeSheet;
   $('#saveBtn').onclick=()=>{const amount=numv('fAmount');if(!(amount>0))return toast('اكتب المبلغ',true);if(!val('fPeriod'))return toast('اختار الشهر',true);
     if(mode==='new'){if(!val('fName'))return toast('اكتب اسم المصروف',true);
-      return save('expense',{mode:'new',name:val('fName'),category:val('fCat')||'أخرى',section:val('fSection'),amount,paid:$('#fPaid').checked,date:val('fDate'),notes:val('fNotes')},val('fPeriod'))}
+      return save('expense',{mode:'new',name:val('fName'),category:val('fCat')||defaultCat(),section:val('fSection'),amount,paid:$('#fPaid').checked,date:val('fDate'),notes:val('fNotes')},val('fPeriod'))}
     const o=$('#fExpense').selectedOptions[0];if(!o?.value)return toast('اختار المصروف',true);
     save('expense',{mode:'pay',expense_id:Number(o.value),name:o.textContent.split(' — ')[0],amount,date:val('fDate'),notes:val('fNotes')},val('fPeriod'))};
 }
