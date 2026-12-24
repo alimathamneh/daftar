@@ -147,7 +147,7 @@ class Home{
   locked(pid){const p=this.s.one('SELECT status FROM periods WHERE id=?',[pid]);return !!(p&&p.status==='closed')}
   needOpen(pid){if(this.locked(pid))throw new Error('هالشهر مسكّر. افتحه من الكمبيوتر أول.')}
   audit(action,type,id,details=''){this.s.run('INSERT INTO audit_log(user_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)',[this.actor,action,type,id,details])}
-  tariff(util,day){const row=this.s.one('SELECT * FROM tariff_versions WHERE utility=? AND effective_date<=? ORDER BY effective_date DESC,id DESC LIMIT 1',[util,day||new Date().toISOString().slice(0,10)]);
+  tariff(util,day){const row=this.s.one('SELECT * FROM tariff_versions WHERE utility=? AND effective_date<=? ORDER BY effective_date DESC,id DESC LIMIT 1',[util,day||nowIso().slice(0,10)]);
     try{return row?JSON.parse(row.config_json):null}catch{return null}}
   previous(table,pid){const p0=this.s.one('SELECT period_date FROM periods WHERE id=?',[pid]);if(!p0)return {};
     return this.s.one(`SELECT x.* FROM ${table} x JOIN periods p ON p.id=x.period_id WHERE p.period_date<? ORDER BY p.period_date DESC,x.record_date DESC LIMIT 1`,[p0.period_date])||{}}
@@ -440,18 +440,21 @@ function deviceEvents(s){
   return Object.entries(EVENT_TABLES).filter(([,t])=>has(t)).flatMap(([device,t])=>s.all(`SELECT at,kind,detail FROM ${t} ORDER BY id DESC LIMIT 20`).map(e=>({...e,device})))
     .sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,20)}
 
-// Each gas cylinder: last swap, days since, average days it lasts (phone_inbox.gas on the computer).
+// Each gas cylinder: last swap, days since, average days it lasts (gas() in server/shopping.py). A half goes to the even
+// number, as Python's round() does: 16.5 days left are 16 on both.
+const even=x=>{const n=Math.floor(x);return x-n===.5&&n%2===0?n:Math.round(x)};
 function gasState(s){
   const rows=s.all('SELECT * FROM gas_swaps WHERE deleted=0 ORDER BY swapped_on,created_at'),day=v=>new Date(String(v).slice(0,10)+'T00:00:00'),today=day(nowIso());
   const out=[];for(const name of [...new Set(rows.map(x=>x.cylinder))]){
     const days=rows.filter(x=>x.cylinder===name).map(x=>day(x.swapped_on)),gaps=[];
     for(let i=1;i<days.length;i++){const g=Math.round((days[i]-days[i-1])/864e5);if(g>0)gaps.push(g)}
-    const last=days[days.length-1],since=Math.round((today-last)/864e5),avg=gaps.length?r(gaps.reduce((a,b)=>a+b,0)/gaps.length,1):null;
-    out.push({cylinder:name,last:`${last.getFullYear()}-${pad(last.getMonth()+1)}-${pad(last.getDate())}`,since,avg,swaps:days.length,left:avg==null?null:Math.round(avg-since)})}
+    const last=days[days.length-1],since=Math.round((today-last)/864e5),avg=gaps.length?even(gaps.reduce((a,b)=>a+b,0)/gaps.length*10)/10:null;
+    out.push({cylinder:name,last:`${last.getFullYear()}-${pad(last.getMonth()+1)}-${pad(last.getDate())}`,since,avg,swaps:days.length,left:avg==null?null:even(avg-since)})}
   const year=nowIso().slice(0,4),spent=rows.filter(x=>String(x.swapped_on).slice(0,4)===year).reduce((t,x)=>t+sf(x.price),0);
   return {cylinders:out.length?out:[{cylinder:'المطبخ',last:null,since:null,avg:null,swaps:0,left:null}],swaps:rows.slice().reverse().slice(0,40),spent_this_year:r(spent,3)}}
 
 // ---------- lists for the phone, rebuilt from the edited database (same shape as phone_inbox.build_catalog) ----------
+const SHIPPED_CATEGORIES='Housing,Utilities,Car,Subscriptions,Shopping,Needs,Other';
 async function catalogFrom(s,old){
   const setting=(k,d)=>(s.one('SELECT value FROM settings WHERE key=?',[k])||{value:d}).value;
   const withV=async(kind,rows)=>{for(const x of rows)x.v=await version(kind,x);return rows};
@@ -472,8 +475,9 @@ async function catalogFrom(s,old){
   // Names and categories for the expense form, typical meter use for the "looks too high" warning (phone_inbox.build_catalog).
   const names=s.all(`SELECT name,category,MAX(section) section,MAX(actual) actual FROM expenses
     WHERE period_id IN (SELECT id FROM periods ORDER BY period_date DESC LIMIT 6) GROUP BY name,category ORDER BY name`);
-  let configured=[];try{const raw=setting('categories','[]');configured=raw.trim().startsWith('[')?JSON.parse(raw):raw.split(',')}catch{}
-  const categories=[...new Set([...names.map(n=>n.category).filter(Boolean),...configured.map(x=>String(x).trim()).filter(Boolean)])];
+  // The user's own list, from the computer's settings. A copy that still has the list the program came with: the words in use (init_db in db.py).
+  let own=[];try{own=JSON.parse(setting('categories','[]')).map(x=>String(x).trim()).filter(Boolean)}catch{}
+  const used=[...new Set(names.map(n=>n.category).filter(Boolean))],categories=own.length&&own.join()!==SHIPPED_CATEGORIES?own:used.length?used:own;
   const avgE=s.one('SELECT AVG(total_consumption) main,AVG(roof_consumption) roof,AVG(car_consumption) car FROM (SELECT * FROM electricity ORDER BY record_date DESC LIMIT 6)')||{};
   const avgW=s.one('SELECT AVG(roof_consumption) w FROM (SELECT * FROM water ORDER BY record_date DESC LIMIT 6)')||{};
   const avg_use={main:r(sf(avgE.main),1),roof:r(sf(avgE.roof),1),car:r(sf(avgE.car),1),water_roof:r(sf(avgW.w),1)};
@@ -497,8 +501,7 @@ async function catalogFrom(s,old){
     shopping:{items:items.filter(x=>!x.staple),staples:items.filter(x=>x.staple),names:s.all('SELECT DISTINCT name FROM shopping_items ORDER BY name').map(x=>x.name)},
     last_electricity:s.one('SELECT record_date,main_current,roof_current,car_current FROM electricity ORDER BY record_date DESC,id DESC LIMIT 1')||{},
     last_water:s.one('SELECT record_date,roof_current,total_consumption FROM water ORDER BY record_date DESC,id DESC LIMIT 1')||{},
-    tariffs:{electricity:new Home(s).tariff('electricity'),water:new Home(s).tariff('water')},
-    month_start_day:Number(setting('month_start_day','25'))||25}
+    tariffs:{electricity:new Home(s).tariff('electricity'),water:new Home(s).tariff('water')}}
 }
 
 // ---------- Drive: the snapshot exchange (drive_sync.SyncEngine.sync / download) ----------
