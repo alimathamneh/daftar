@@ -5,7 +5,7 @@ const STATUS={Paid:['مدفوع','done'],Unpaid:['غير مدفوع','wait'],Par
 const badge=s=>{const [t,c]=STATUS[s]||[s||'—','no'];return `<span class="st ${c}">${esc(t)}</span>`};
 const SECTIONS_AR={auto:'تلقائي',apartment:'الشقة',car:'السيارة',roof:'الروف'};
 const FORMS={
-  expense:[['name','اسم المصروف','text'],['category','الفئة','text'],['section','القسم','section'],['budget','الميزانية','num'],['actual','الفعلي','num'],['paid_amount','المدفوع','num'],['status','الحالة','status'],['payment_date','تاريخ الدفع','date'],['notes','ملاحظات','text']],
+  expense:[['name','اسم المصروف','text'],['category','الفئة','category'],['section','القسم','section'],['budget','الميزانية','num'],['actual','الفعلي','num'],['paid_amount','المدفوع','num'],['status','الحالة','status'],['payment_date','تاريخ الدفع','date'],['notes','ملاحظات','text']],
   electricity:[['record_date','تاريخ القراءة','date'],['bill_date','تاريخ الفاتورة','date'],['main_current','العداد الرئيسي','num'],['roof_current','عداد الروف','num'],['car_current','عداد السيارة','num'],['car_km','كيلومترات السيارة','num'],['invoice_amount','إجمالي الفاتورة','num'],['fees','الرسوم','num'],['notes','ملاحظات','text']],
   water:[['record_date','تاريخ القراءة','date'],['bill_date','تاريخ الفاتورة','date'],['total_consumption','استهلاك الفاتورة (م³)','num'],['roof_current','عداد الروف','num'],['invoice_amount','إجمالي الفاتورة','num'],['notes','ملاحظات','text']],
   check:[['main','العداد الرئيسي','num'],['roof','عداد الروف','num'],['car','عداد السيارة','num'],['read_on','تاريخ القراءة','date']],
@@ -173,6 +173,7 @@ async function editRecord(kind,id,backTo){
   const label=kind==='expense'?rec.name:kind==='period'?`شهر ${monthLabel(rec.period_date)}`:kind==='payment'?`${rec._ob?.name||'دفعة'} · ${dmy(rec.paid_on)}`:`${KIND_AR[kind]} · ${dmy(rec.record_date||rec.read_on)}`;
   const input=([k,l,t])=>{const v=cur[k]??'',dis=auto&&['name','actual','category'].includes(k)?'disabled':'';
     if(t==='section')return `<div class="field"><label>${l}</label><select id="e_${k}">${Object.entries(SECTIONS_AR).map(([a,b])=>`<option value="${a}" ${(v||'auto')===a?'selected':''}>${b}</option>`).join('')}</select></div>`;
+    if(t==='category')return `<div class="field"><label>${l}</label><select id="e_${k}" ${dis}>${v?'':'<option value="" selected>—</option>'}${catOptions(v)}</select></div>`;
     if(t==='status')return `<div class="field"><label>${l}</label><select id="e_${k}">${['Paid','Unpaid','Partial','Not Due'].map(s=>`<option value="${s}" ${v===s?'selected':''}>${STATUS[s][0]}</option>`).join('')}</select></div>`;
     return `<div class="field"><label>${l}</label><input id="e_${k}" ${t==='num'?'type="number" inputmode="decimal" step="0.001"':t==='date'?'type="date"':''} value="${esc(t==='date'?String(v).slice(0,10):v)}" ${dis}></div>`};
   openSheet(`${head('تعديل '+KIND_AR[kind])}<div class="card"><p class="hint" style="margin-top:0">${esc(label)}</p>
@@ -372,7 +373,7 @@ function enPeriods(d){
   if(EN.tab==='hourly')return [{label:'اليوم',hourly:true}];
   if(EN.tab==='monthly'){
     // A month that starts late (on the 26th) is named after the calendar month most of its days are in.
-    const name=(m,opt)=>enDay(d.month_start_day>15?m.last:m.first).toLocaleDateString('ar-u-nu-latn',opt);
+    const name=(m,opt)=>enDay(d.month_start_day>=15?m.last:m.first).toLocaleDateString('ar-u-nu-latn',opt);
     return [{label:`${name(months[0],{month:'short',year:'numeric'})} – ${name(months[months.length-1],{month:'short',year:'numeric'})}`,
       items:months.map(m=>({label:`${name(m,{month:'long',year:'numeric'})} (${enDm(m.first)} – ${enDm(m.last)})`,tick:name(m,{month:'short'}).slice(0,3),month:m}))}];
   }
