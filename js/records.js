@@ -45,8 +45,7 @@ async function viewScreen(){
    <div class="card"><div class="seg"><button type="button" data-f="all" class="${VIEW.filter==='all'?'on':''}">كل المصاريف</button><button type="button" data-f="unpaid" class="${VIEW.filter==='unpaid'?'on':''}">غير المدفوع</button></div>
     ${ex.length?ex.map(e=>{const c=ch['expense:'+e.id],x=withChange(e,c);return `<button class="line ${c?.type==='delete'?'gone':''}" data-edit="expense:${e.id}"><span class="grow"><span>${esc(x.name)} ${tag(c)}</span><small>${esc(x.category||'')}</small></span><span style="text-align:left"><b class="num">${money(x.actual)}</b><br>${badge(x.status)}</span></button>`}).join(''):'<div class="empty">ما في مصاريف.</div>'}</div>
    <div class="card"><div class="sub">الأقساط والديون</div>${(CAT.obligations||[]).map(o=>`<button class="line" data-ob="${o.id}"><span class="grow"><span>${esc(o.name)}</span><small>${o.monthly_amount?`القسط ${money(o.monthly_amount)} · `:''}${(o.payments||[]).length} دفعات</small></span><b class="num">باقي ${money(o.remaining)}</b></button>`).join('')||'<div class="empty">ما في أقساط.</div>'}</div>
-   <p class="hint" style="text-align:center">البيانات من آخر تحديث للقوائم: ${dmy(CAT.generated_at)}. التعديلات بتنحفظ بالبرنامج أول ما يصير في نت.</p>`);
-  $('#closeSheet').onclick=closeSheet;
+   <p class="hint" style="text-align:center">البيانات من آخر تحديث للقوائم: ${dmy(CAT.generated_at)}. التعديلات بتنحفظ بالبرنامج أول ما يصير في نت.</p>`,'my_data');
   $('#vMonth').onchange=()=>{VIEW.pid=$('#vMonth').value;viewScreen()};
   sheet.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{VIEW.filter=b.dataset.f;viewScreen()});
   sheet.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{VIEW.cat=b.dataset.cat;viewScreen()});
@@ -68,14 +67,13 @@ async function landlordScreen(){
      <div class="card"><div class="field"><label>عدد الشهور</label><select id="llCount">${[2,3,4,5,6,8,12,0].map(n=>`<option value="${n}" ${n===count?'selected':''}>${n||'كل السجل'}</option>`).join('')}</select></div>
       ${b.draft?'<p class="warn">آخر قراءة كهربا لسا مسودة — راجعها قبل ما تبعت.</p>':''}
       ${imgs.length?'<button class="btn" id="llShareAll">📤 ابعت الصورتين</button>':'<div class="empty">لسا ما في قراءات.</div>'}</div>
-     ${imgs.map(([k,t,cv])=>`<div class="card"><div class="sub">${t}</div><img class="ll-img" src="${cv.toDataURL('image/png')}" alt="">
+     ${imgs.map(([k,t,cv])=>`<div class="card"><div class="sub">${t}</div><img class="ll-img" src="${cv.toDataURL('image/png')}" width="${cv.width}" height="${cv.height}" alt="">
       <button class="btn soft" data-share="${k}" style="margin-top:10px">📤 ابعت هالصورة</button></div>`).join('')}
-     <p class="hint" style="text-align:center">الأرقام من آخر تحديث للقوائم: ${dmy(CAT.generated_at)}.</p>`);
+     <p class="hint" style="text-align:center">الأرقام من آخر تحديث للقوائم: ${dmy(CAT.generated_at)}.</p>`,'landlord');
     const file=async(k,cv)=>new File([await D.toBlob(cv)],`${k}-${stamp}.png`,{type:'image/png'});
     const share=async list=>{const files=await Promise.all(list.map(([k,,cv])=>file(k,cv)));
       try{if(navigator.canShare&&!navigator.canShare({files}))throw new Error('x');await navigator.share({files})}
       catch(e){if(e.name==='AbortError')return;for(const f of files){const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()}toast('المشاركة مش مدعومة هون، فنزّلت الصور')}};
-    $('#closeSheet').onclick=()=>viewScreen();
     $('#llCount').onchange=ev=>{count=Number(ev.target.value);localStorage.setItem('landlordCount',count);show()};
     $('#llShareAll')&&($('#llShareAll').onclick=()=>share(imgs));
     sheet.querySelectorAll('[data-share]').forEach(x=>x.onclick=()=>share(imgs.filter(i=>i[0]===x.dataset.share)));
@@ -109,8 +107,8 @@ async function roofScreen(pid){
      ${missing?`<p class="hint">${missing===1?'صورة وحدة مش محفوظة':`${missing} صور مش محفوظين`} على التلفون. التلفون بيحفظ صور آخر 3 شهور لما يحدّث القوائم وفي نت.</p>`:''}
      <p class="hint">اكبس ✓ عشان تشيل صورة أو ترجعها، واكبس على الصورة عشان تكبر.</p></div>`:''}
    <label class="pick" style="min-height:52px">📷 أضف صورة ثانية (اختياري)<input type="file" accept="image/*" id="roofPhoto"></label><div class="photos" id="roofPh"></div>
-   <button class="btn" id="shareImg">مشاركة كصورة</button><button class="btn white" id="shareTxt" style="margin-top:10px">مشاركة كنص</button>`);
-  $('#closeSheet').onclick=()=>{saved.forEach(x=>x.url&&URL.revokeObjectURL(x.url));closeSheet()};
+   <button class="btn" id="shareImg">مشاركة كصورة</button><button class="btn white" id="shareTxt" style="margin-top:10px">مشاركة كنص</button>`,'roof:'+pid);
+  GONE=()=>saved.forEach(x=>x.url&&URL.revokeObjectURL(x.url));
   sheet.querySelectorAll('[data-zoom-saved]').forEach(im=>im.onclick=()=>zoom(saved[+im.dataset.zoomSaved].url));
   sheet.querySelectorAll('[data-tick]').forEach(b=>b.onclick=()=>{const x=saved[+b.dataset.tick];x.on=!x.on;b.closest('.ph').classList.toggle('on',x.on)});
   $('#roofPhoto').onchange=async ev=>{const f=ev.target.files[0];if(!f)return;photo=await shrink(f);$('#roofPh').innerHTML=`<img src="${URL.createObjectURL(photo)}" alt="">`};
@@ -155,16 +153,16 @@ async function paymentsScreen(oid){
   const o=(CAT.obligations||[]).find(x=>String(x.id)===String(oid));if(!o)return;const ch=await pendingChanges();
   openSheet(`${head(esc(o.name))}<div class="kpis"><div class="kpi"><small>المتبقي</small><b class="num">${money(o.remaining)}</b></div><div class="kpi"><small>الإجمالي</small><b class="num">${money(o.total)}</b></div></div>
    <div class="card"><div class="sub">آخر الدفعات</div>${(o.payments||[]).map(p=>{const c=ch['payment:'+p.id],x=withChange(p,c);return `<button class="line ${c?.type==='delete'?'gone':''}" data-pay="${p.id}"><span class="grow"><span>${dmy(x.paid_on)} ${tag(c)}</span><small>${esc(x.notes||'')}</small></span><b class="num">${money(x.amount)}</b></button>`}).join('')||'<div class="empty">ما في دفعات.</div>'}</div>
-   <button class="btn white" id="backView">رجوع لبياناتي</button>`);
-  $('#closeSheet').onclick=closeSheet;$('#backView').onclick=viewScreen;
+   <button class="btn white" id="backView">رجوع لبياناتي</button>`,'payments:'+oid);
+  $('#backView').onclick=viewScreen;
   sheet.querySelectorAll('[data-pay]').forEach(b=>b.onclick=()=>editRecord('payment',b.dataset.pay,o));
 }
 function findRecord(kind,id){const pid=String(VIEW.pid),eq=x=>String(x.id)===String(id);
   if(kind==='expense')return (CAT.expenses?.[pid]||[]).find(eq);if(kind==='period')return (CAT.periods||[]).find(eq);if(kind==='check')return (CAT.checks||[]).find(eq);
   if(kind==='payment')for(const o of [...(CAT.obligations||[]),...(CAT.archived_obligations||[])]){const p=(o.payments||[]).find(eq);if(p)return {...p,_ob:o}}
   return (CAT.readings?.[pid]?.[kind]||[]).find(eq)||(CAT.meters?.[kind]||[]).find(eq)}
-// backTo: the screen to go back to after saving (the readings or debts screens pass their own).
-async function editRecord(kind,id,backTo){
+// then: the screen to go back to after saving (the readings or debts screens pass their own).
+async function editRecord(kind,id,then){
   const rec=findRecord(kind,id);if(!rec)return toast('ما لقيت البند',true);
   const ch=await pendingChanges(),old=ch[kind+':'+id],cur=withChange(rec,old),auto=kind==='expense'&&rec.auto_calculated;
   // Readings take more photos when edited (meter or bill); an edit not uploaded yet keeps its photos in the new one.
@@ -184,14 +182,14 @@ async function editRecord(kind,id,backTo){
    ${kept.length?`<p class="hint">في ${kept.length} ${kept.length===1?'صورة':'صور'} بالتعديل اللي لسا ما انرفع، بتنضاف مع هاد.</p>`:''}
    <button class="btn" id="eSave">احفظ التعديل</button>
    ${kind!=='period'&&!auto?'<button class="btn danger" id="eDel" style="margin-top:10px">احذف</button>':''}
-   ${old?'<button class="btn white" id="eUndo" style="margin-top:10px">ألغِ الطلب اللي لسا ما انرفع</button>':''}</div>`);
-  $('#closeSheet').onclick=closeSheet;if(pics)bindPhotos();
-  const back=typeof backTo==='function'?backTo:()=>{kind==='payment'?paymentsScreen(rec._ob.id):viewScreen()};
+   ${old?'<button class="btn white" id="eUndo" style="margin-top:10px">ألغِ الطلب اللي لسا ما انرفع</button>':''}</div>`,`edit:${kind}:${id}`);
+  if(pics)bindPhotos();
+  const back=typeof then==='function'?then:()=>kind==='payment'?paymentsScreen(rec._ob.id):viewScreen();
   const queue=async(type,data)=>{if(old)await delEntry(old.id);
     const photos=type==='edit'?[...kept,...PHOTOS.map(p=>({blob:p.blob,name:p.name}))]:[];
     await putEntry({id:crypto.randomUUID(),type,created_at:new Date().toISOString(),period_id:kind==='payment'||kind==='check'?null:Number(kind==='period'?rec.id:VIEW.pid),period_label:kind==='check'?'':periodLabel(VIEW.pid),
       data:{kind,id:Number(id),v:rec.v,label,...data},photos});PHOTOS.forEach(p=>URL.revokeObjectURL(p.url));PHOTOS=[];
-    toast(type==='delete'?'انحفظ طلب الحذف ✓':'انحفظ التعديل ✓');back();syncNow()};
+    toast(type==='delete'?'انحفظ طلب الحذف ✓':'انحفظ التعديل ✓');await back();syncNow()};
   $('#eSave').onclick=async()=>{const changes={};
     for(const [k,,t] of FORMS[kind]){const el=$('#e_'+k);if(!el||el.disabled)continue;let v=el.value.trim();if(t==='num')v=v===''?null:Number(v);if(t==='date'&&v==='')v=null;
       const before=t==='section'?(rec[k]||'auto'):rec[k]??null,same=t==='num'?(before===null?v===null:v!==null&&Math.abs(Number(before)-v)<0.0005):String(before??'').slice(0,t==='date'?10:undefined)===String(v??'');
@@ -219,12 +217,11 @@ async function metersScreen(kind=METERS){
   openSheet(`${head('القراءات')}
    <div class="seg"><button type="button" data-k="electricity" class="${el?'on':''}">⚡ الكهرباء</button><button type="button" data-k="water" class="${el?'':'on'}">💧 المياه</button></div>${following}
    <div class="card">${list.length?list.map((x,i)=>{const prev=list[i+1],c=ch[kind+':'+x.id],d=prev?Number(x.total_consumption||0)-Number(prev.total_consumption||0):null;
-     const arrow=d==null||Math.abs(d)<0.0005?'':` <small style="color:${d>0?'var(--red)':'var(--green)'}">${d>0?'↑':'↓'} ${num(Math.abs(d),1)}</small>`;
+     const arrow=d==null||Math.abs(d)<0.0005?'':` · <small style="color:${d>0?'var(--red)':'var(--green)'}"><bdi dir="ltr">${d>0?'↑':'↓'} ${num(Math.abs(d),1)}</bdi></small>`;
      return `<button class="line ${c?.type==='delete'?'gone':''}" data-m="${x.id}"><span class="grow"><span>${dmy(x.record_date)}${x.period_date?` · شهر ${esc(monthLabel(x.period_date))}`:''} ${tag(c)}</span>
-       <small>${num(x.total_consumption,1)} ${unit}${arrow}${el&&Number(x.car_km)>0?` · 🚗 ${num(x.car_km,0)} كم`:''}</small></span><span style="text-align:left"><b class="num">${money(total(x))}</b><br>${badge(x.status)}</span></button>`}).join('')
+       <small><bdi>${num(x.total_consumption,1)} ${unit}</bdi>${arrow}${el&&Number(x.car_km)>0?` · 🚗 <bdi>${num(x.car_km,0)} كم</bdi>`:''}</small></span><span style="text-align:left"><b class="num">${money(total(x))}</b><br>${badge(x.status)}</span></button>`}).join('')
      :'<div class="empty">ما في قراءات.</div>'}</div>
-   <p class="hint" style="text-align:center">السهم بيقارن الاستهلاك مع القراءة اللي قبلها.</p>`);
-  $('#closeSheet').onclick=closeSheet;
+   <p class="hint" style="text-align:center">السهم بيقارن الاستهلاك مع القراءة اللي قبلها.</p>`,'meters');
   if(el)$('#goFollow').onclick=followScreen;
   sheet.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>metersScreen(b.dataset.k));
   sheet.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>meterDetail(kind,b.dataset.m));
@@ -249,8 +246,8 @@ function meterDetail(kind,id){
    <div class="card"><div class="sub">الفاتورة</div>${row('مبلغ الفاتورة',x.invoice_amount?money(x.invoice_amount):'—')}${x.invoice_amount?row(Math.abs(diff)>0.01?'<span style="color:var(--amber)">الفرق عن الحساب</span>':'الفرق عن الحساب',money(diff)):''}
      ${x.notes?`<p class="hint">${esc(x.notes)}</p>`:''}</div>
    ${x.closed?'<p class="warn">هالشهر مسكّر، فالقراءة ما بتتعدّل من هون.</p>':'<button class="btn" id="mEdit">✏️ عدّل أو احذف</button>'}
-   <button class="btn white" id="mBack" style="margin-top:10px">رجوع للقراءات</button>`);
-  $('#closeSheet').onclick=closeSheet;$('#mBack').onclick=()=>metersScreen(kind);
+   <button class="btn white" id="mBack" style="margin-top:10px">رجوع للقراءات</button>`,`meter:${kind}:${id}`);
+  $('#mBack').onclick=()=>metersScreen(kind);
   $('#mEdit')&&($('#mEdit').onclick=()=>{VIEW.pid=x.period_id;editRecord(kind,x.id,()=>metersScreen(kind))});
 }
 
@@ -273,7 +270,7 @@ async function deviceCmd(cmd,ask,doneMsg,again){
     else if(r.status==='expired')toast('الأمر وصل البوكس متأخر فانلغى، جرّب كمان مرة',true);
     else toast('البوكس ما رد لسا (يمكن مطفي أو بلا نت). إذا وصله خلال دقيقتين بينفّذه، وإلا بينلغى لحاله',true);
   }catch(e){if(e.reauth)signIn('refresh');else toast(e.message,true)}
-  finally{CMD_BUSY=false;if(sheet.innerHTML)again()}}
+  finally{CMD_BUSY=false;if(onPage('devices'))again()}}
 // "Fix the box": the computer looks for the box on the home network and starts its hub (Direct.fixBox).
 async function boxFix(btn,again){
   if(CMD_BUSY)return toast('في أمر لسا عم يتنفّذ، استنى شوي');
@@ -289,7 +286,7 @@ async function boxFix(btn,again){
     else if(r.status==='waiting')toast('الكمبيوتر لسا عم يحاول. افتح الشاشة كمان شوي وشوف',true);
     else toast('ما قدر الكمبيوتر يشبّك البوكس'+(r.error?': '+r.error:''),true);
   }catch(e){if(e.reauth)signIn('refresh');else toast(e.message,true)}
-  finally{CMD_BUSY=false;if(sheet.innerHTML)again()}}
+  finally{CMD_BUSY=false;if(onPage('devices'))again()}}
 const AC_FAULTS={ov_cr:'تيار زايد',ov_vol:'فولت عالي',ov_pwr:'حمل زايد',ls_cr:'تيار قليل',ls_vol:'فولت واطي',ls_pow:'حمل قليل'};
 const AC_MODES={auto:'تلقائي',cool:'تبريد',dry:'تجفيف',wind:'مروحة بس',heat:'تدفئة'};
 const HEATING=50;   // watts: the breakers stay on with the AC on standby or the heater's thermostat idle
@@ -337,7 +334,7 @@ function devicesScreen(again=false){
   const events=(CAT.device_events||[...(CAT.breaker?.events||[]).map(e=>({...e,device:'living'})),...(CAT.samsung?.events||[]).map(e=>({...e,device:'bedroom'}))]
     .sort((a,b)=>String(b.at).localeCompare(String(a.at)))).slice(0,15);
   const what=e=>e.kind==='phone'?phoneEvent(e.detail):e.kind==='fault'?`عطل: ${AC_FAULTS[e.detail]||e.detail}`:AC_EVENTS[e.kind]||e.kind;
-  const today=devs.reduce((t,x)=>t+(x.today_kwh||0),0),y=window.scrollY;
+  const today=devs.reduce((t,x)=>t+(x.today_kwh||0),0);
   openSheet(`${head('🏠 الأجهزة')}
    <div class="card">${box}<button class="btn white" id="devRefresh" style="margin-top:10px">🔄 حدّث الحالة</button>
     ${age==null||age>3?`<button class="btn" id="devFix" style="margin-top:8px">🛠️ صلّح البوكس</button><p class="hint" style="margin:6px 0 0">الكمبيوتر بيدوّر عليه على شبكة البيت وبيشغّل برنامجه إذا كان واقف. لازم الكمبيوتر يكون شغّال.</p>`:''}</div>
@@ -345,9 +342,7 @@ function devicesScreen(again=false){
     <div class="kpi"><small>هالشهر</small><b class="num"><span dir="ltr">${num(en.month_kwh,2)} kWh</span></b></div></div>
    ${devs.map(card).join('')}
    ${events.length?`<div class="card"><div class="sub">شو صار</div>${events.map(e=>row(`${enDot(e.device)} ${EN_NAME[e.device]}: ${esc(what(e))}`,esc(when(e.at)))).join('')}</div>`:''}
-   <p class="hint" style="text-align:center">الحالة من البوكس، بيبعثها كل دقيقة وهو صاحي. الأوامر من هون بتروح للبوكس عن طريق Drive وبتاخذ 10–20 ثانية. الأرقام والرسومات بصفحة الطاقة.</p>`);
-  if(again)window.scrollTo(0,y);
-  $('#closeSheet').onclick=closeSheet;
+   <p class="hint" style="text-align:center">الحالة من البوكس، بيبعثها كل دقيقة وهو صاحي. الأوامر من هون بتروح للبوكس عن طريق Drive وبتاخذ 10–20 ثانية. الأرقام والرسومات بصفحة الطاقة.</p>`,'devices');
   $('#devRefresh').onclick=e=>withBusy(e.currentTarget,()=>refreshDevices(true));
   $('#devFix')&&($('#devFix').onclick=e=>boxFix(e.currentTarget,()=>devicesScreen(true)));
   sheet.querySelectorAll('[data-pw]').forEach(b=>b.onclick=()=>{const x=devs.find(d=>d.key===b.dataset.pw),on=!x.live.on;
@@ -388,9 +383,8 @@ function enPeriods(d){
     items.forEach((it,i)=>it.tick=i===0||i===items.length-1||i%7===0?it.label:'');return {label:`${enDm(m.first)} – ${enDm(m.last)}`,items}});
 }
 const enTotal=(dict,from,to)=>{let t=0,any=false;for(const [k,v] of Object.entries(dict||{}))if(k>=from&&k<=to){t+=v;any=true}return any?t:null};
-function energyScreen(again=false){
+function energyScreen(){
   const d=CAT?.energy;if(!d||!d.devices.length)return toast('ما في بيانات للطاقة لسا',true);
-  const y=window.scrollY;   // a tap on the history redraws the screen where it was
   const series=d.devices.filter(x=>EN.device==='all'||x.key===EN.device);
   const ps=enPeriods(d),idx=Math.max(0,ps.length-1-EN.back),p=ps[idx];
   const items=p.hourly?[...Array(24).keys()].map(h=>({label:`الساعة ${hour12(h)}`,tick:[0,6,12,18,23].includes(h)?hour12(h):'',parts:series.map(s=>(d.hourly[s.key]||[])[h]??null)}))
@@ -437,14 +431,12 @@ function energyScreen(again=false){
      <button class="btn white" id="enNewer" style="width:auto;padding:6px 14px" ${EN.back===0?'disabled':''} aria-label="أحدث">›</button></div>
     ${row('المجموع',`<b>${enKw(tot)}</b>`)}${counted?row(`المعدّل ${unit}`,enKw(tot/counted)):''}${tot>0?row('الأعلى',`${enKw(sums[peak])} <small class="hint">${enLabel(items[peak].label)}</small>`):''}
     ${chart}${picked}</div>
-   <p class="hint" style="text-align:center">الأيام قبل ما يبلّش البرنامج يقيس الجهاز منقولة من سجل SmartThings. التكلفة بتنحسب بعدين على تعرفة البرنامج.</p>`);
-  if(again)window.scrollTo(0,y);
-  $('#closeSheet').onclick=closeSheet;
-  sheet.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{EN.tab=b.dataset.tab;EN.back=0;EN.sel=null;energyScreen(true)});
-  sheet.querySelectorAll('[data-dev]').forEach(b=>b.onclick=()=>{EN.device=b.dataset.dev;energyScreen(true)});
-  sheet.querySelectorAll('[data-bar]').forEach(b=>b.onclick=()=>{const i=+b.dataset.bar;EN.sel=EN.sel===i?null:i;energyScreen(true)});
-  $('#enOlder').onclick=()=>{EN.back++;EN.sel=null;energyScreen(true)};
-  $('#enNewer').onclick=()=>{EN.back=Math.max(0,EN.back-1);EN.sel=null;energyScreen(true)};
+   <p class="hint" style="text-align:center">الأيام قبل ما يبلّش البرنامج يقيس الجهاز منقولة من سجل SmartThings. التكلفة بتنحسب بعدين على تعرفة البرنامج.</p>`,'energy');
+  sheet.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{EN.tab=b.dataset.tab;EN.back=0;EN.sel=null;energyScreen()});
+  sheet.querySelectorAll('[data-dev]').forEach(b=>b.onclick=()=>{EN.device=b.dataset.dev;energyScreen()});
+  sheet.querySelectorAll('[data-bar]').forEach(b=>b.onclick=()=>{const i=+b.dataset.bar;EN.sel=EN.sel===i?null:i;energyScreen()});
+  $('#enOlder').onclick=()=>{EN.back++;EN.sel=null;energyScreen()};
+  $('#enNewer').onclick=()=>{EN.back=Math.max(0,EN.back-1);EN.sel=null;energyScreen()};
 }
 
 // ---------- debts and installments: the details and every payment ----------
@@ -465,8 +457,8 @@ async function debtsScreen(){
    <div class="card">${obs.length?obs.map(o=>`<button class="line" data-ob="${o.id}" style="display:block"><span style="display:flex;justify-content:space-between;gap:8px"><span class="grow"><span>${esc(o.name)} <span class="st ${o.open?(o.overdue?'wait':'part'):'done'}" style="display:inline-block">${o.open?(o.overdue?'متأخر':OB_KIND[o.kind]||''):'خلص ✓'}</span> ${tag(ch['obligation:'+o.id])}</span>
       <small>${o.next_due_date?`الاستحقاق الجاي ${dmy(o.next_due_date)}`:o.counterparty?esc(o.counterparty):''}</small></span><span style="text-align:left"><b class="num">${money(o.remaining)}</b><br><small>باقي</small></span></span>${bar(o.progress)}</button>`).join('')
      :'<div class="empty">ما في ديون أو أقساط.</div>'}</div>
-   ${arch.length?`<div class="card"><div class="sub">المؤرشفة (${arch.length})</div>${arch.map(o=>`<button class="line" data-ob="${o.id}"><span class="grow"><span>${esc(o.name)} ${tag(ch['obligation:'+o.id])}</span><small>${OB_KIND[o.kind]||''}</small></span><b class="num">${money(o.total)}</b></button>`).join('')}</div>`:''}`);
-  $('#closeSheet').onclick=closeSheet;$('#dNew').onclick=()=>obligationForm();
+   ${arch.length?`<div class="card"><div class="sub">المؤرشفة (${arch.length})</div>${arch.map(o=>`<button class="line" data-ob="${o.id}"><span class="grow"><span>${esc(o.name)} ${tag(ch['obligation:'+o.id])}</span><small>${OB_KIND[o.kind]||''}</small></span><b class="num">${money(o.total)}</b></button>`).join('')}</div>`:''}`,'debts');
+  $('#dNew').onclick=()=>obligationForm();
   sheet.querySelectorAll('[data-ob]').forEach(b=>b.onclick=()=>debtDetail(b.dataset.ob));
 }
 async function debtDetail(oid){
@@ -487,8 +479,8 @@ async function debtDetail(oid){
    <button class="btn white" id="dArch" style="margin-top:10px">${arch?'↩️ رجّعه من الأرشيف':'📦 سكّره (أرشفة)'}</button>
    ${(o.payments||[]).length?'':'<button class="btn danger" id="dDel" style="margin-top:10px">🗑 احذف</button>'}
    ${mine?'<button class="btn white" id="dUndo" style="margin-top:10px">ألغِ الطلب اللي لسا ما انرفع</button>':''}
-   <button class="btn white" id="dBack" style="margin-top:10px">رجوع للديون</button>`);
-  $('#closeSheet').onclick=closeSheet;$('#dBack').onclick=debtsScreen;
+   <button class="btn white" id="dBack" style="margin-top:10px">رجوع للديون</button>`,'debt:'+oid);
+  $('#dBack').onclick=debtsScreen;
   $('#dPay')&&($('#dPay').onclick=()=>{paymentForm();const s=$('#fOb');if(s){s.value=String(o.id);s.dispatchEvent(new Event('change'))}});
   sheet.querySelectorAll('[data-pay]').forEach(b=>b.onclick=()=>editRecord('payment',b.dataset.pay,()=>debtDetail(o.id)));
   $('#dEdit').onclick=()=>obligationForm(o);
@@ -503,7 +495,7 @@ async function queueObligation(o,type,data,msg){
   if(!o.v)return toast('حدّث القوائم من Drive أول، وبعدين جرّب',true);
   const old=(await pendingChanges())['obligation:'+o.id];if(old)await delEntry(old.id);
   await putEntry({id:crypto.randomUUID(),type,created_at:new Date().toISOString(),period_id:null,period_label:'',data:{kind:'obligation',id:Number(o.id),v:o.v,label:o.name,...data},photos:[]});
-  toast(msg);type==='delete'?debtsScreen():debtDetail(o.id);syncNow()}
+  toast(msg);await (type==='delete'?debtsScreen():debtDetail(o.id));syncNow()}
 // New debt or installment (o empty), or edit an existing one.
 function obligationForm(o){
   const edit=!!o,locked=edit&&(o.payments||[]).length>0,k0=o?.kind||'installment';
@@ -518,9 +510,9 @@ function obligationForm(o){
    <div class="field"><label id="oDueL">أول استحقاق</label><input id="oDue" type="date" value="${esc(String(o?.first_due_date||'').slice(0,10))}"></div>
    <div class="field"><label>ملاحظات</label><input id="oNotes" value="${esc(o?.notes||'')}"></div>
    <button class="btn" id="oSave">${edit?'احفظ التعديل':'احفظ'}</button>
-   <button class="btn white" id="oBack" style="margin-top:10px">رجوع</button></div>`);
+   <button class="btn white" id="oBack" style="margin-top:10px">رجوع</button></div>`,edit?'debt_form:'+o.id:'debt_form');
   const kindNow=()=>$('#oKind').value,show=()=>{const inst=kindNow()==='installment';$('#oInst').classList.toggle('hidden',!inst);$('#oDueL').textContent=inst?'أول استحقاق':'موعد السداد (اختياري)'};show();
-  $('#oKind').onchange=show;$('#closeSheet').onclick=closeSheet;$('#oBack').onclick=()=>edit?debtDetail(o.id):debtsScreen();
+  $('#oKind').onchange=show;$('#oBack').onclick=closeSheet;
   $('#oSave').onclick=()=>{const inst=kindNow()==='installment',total=numv('oTotal'),plan=inst?numv('oPlan'):null;
     const d={name:val('oName'),kind:kindNow(),counterparty:val('oWho'),total_amount:total,monthly_amount:inst?(numv('oMonthly')||0):0,
       planned_installments:plan,first_due_date:val('oDue')||null,notes:val('oNotes')};
@@ -528,7 +520,7 @@ function obligationForm(o){
     if(d.monthly_amount<0)return toast('القسط الشهري غير صحيح',true);
     if(plan!==null&&!(Number.isInteger(plan)&&plan>=1&&plan<=1200))return toast('عدد الأقساط رقم صحيح بين 1 و 1200',true);
     if(!edit)return putEntry({id:crypto.randomUUID(),type:'obligation',created_at:new Date().toISOString(),period_id:null,period_label:'',data:d,photos:[]})
-      .then(()=>{toast(navigator.onLine?'انحفظ ✓ وبيترفع هلأ':'انحفظ على الآيفون ✓');debtsScreen();syncNow()});
+      .then(async()=>{toast(navigator.onLine?'انحفظ ✓ وبيترفع هلأ':'انحفظ على الآيفون ✓');await debtsScreen();syncNow()});
     if(total+.001<Number(o.paid||0))return toast(`المبلغ الكلي أقل من اللي اندفع (${money(o.paid)})`,true);
     const same=(a,b)=>typeof b==='number'||typeof a==='number'?(a==null||a==='')===(b==null||b==='')&&Math.abs(Number(a||0)-Number(b||0))<.0005:String(a??'')===String(b??'');
     const changes={};for(const [k,v] of Object.entries(d))if(!same(k==='first_due_date'?String(o[k]||'').slice(0,10)||null:o[k],v))changes[k]=v;
