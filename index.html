@@ -18,18 +18,18 @@
     <div style="display:flex;gap:8px;align-items:center"><span class="chip" id="net" data-net>متصل</span><button class="icon-btn" id="openSettings" aria-label="الإعدادات">⚙️</button></div>
   </div>
   <div class="syncbar hidden" id="syncBar"><span id="syncText"></span><button class="btn" id="syncBtn"></button></div>
-  <div class="actions">
-    <button class="action a-exp" data-form="expense"><span class="ai">🧾</span><b>مصروف</b><small>جديد أو دفعة</small></button>
-    <button class="action a-el" data-form="electricity"><span class="ai">⚡</span><b>قراءة كهرباء</b><small>متابعة أو فاتورة</small></button>
-    <button class="action a-wa" data-form="water"><span class="ai">💧</span><b>قراءة مياه</b><small>مع صورة العداد</small></button>
-    <button class="action a-pay" data-form="payment"><span class="ai">💳</span><b>دفعة قسط</b><small>أو دين</small></button>
-    <button class="action a-gas" id="openGas"><span class="ai">🔥</span><b>الغاز</b><small id="gasInfo">متى بدّلت الجرة</small></button>
-    <button class="action a-shop" id="openShop"><span class="ai">🛒</span><b>الأغراض</b><small id="shopInfo">قائمة التسوّق</small></button>
-    <button class="action a-view" id="openView"><span class="ai">📊</span><b>عرض بياناتي</b><small>شوف، عدّل أو احذف</small></button>
-    <button class="action a-el" id="openMeters"><span class="ai">📈</span><b>القراءات</b><small>كل قراءات الكهربا والمي</small></button>
-    <button class="action a-pay" id="openDebts"><span class="ai">📒</span><b>الديون والأقساط</b><small>التفاصيل والدفعات</small></button>
-    <button class="action a-el hidden" id="openAC"><span class="ai">🏠</span><b>الأجهزة</b><small id="acInfo">الحالة والتحكم</small></button>
-    <button class="action a-el hidden" id="openEnergy"><span class="ai">⚡</span><b>الطاقة</b><small id="energyInfo">كل الأجهزة</small></button>
+  <div class="card month hidden" id="month"><button id="openView"></button><button class="btn soft hidden" id="openUnpaid"></button></div>
+  <div class="card late hidden" id="late"></div>
+  <div class="kpis boxes">
+    <button class="kpi" id="openFollow" data-open="follow"><small></small><b></b><small></small></button>
+    <button class="kpi" id="openNext" data-open="debts"><small></small><b></b><small></small></button>
+    <button class="kpi" id="openGas" data-open="gas"><small></small><b></b><small id="gasInfo"></small></button>
+    <button class="kpi" id="openShop" data-open="shopping"><small></small><b></b><small id="shopInfo"></small></button>
+  </div>
+  <div class="kpis links">
+    <button class="kpi" data-open="meters"><i>📈</i><b>القراءات</b></button>
+    <button class="kpi" data-open="debts"><i>📒</i><b>الديون</b></button>
+    <button class="kpi hidden" id="energyLink" data-open="energy"><i>🔋</i><b>الطاقة</b></button>
   </div>
   <div class="card">
     <div class="row" style="align-items:center;margin-bottom:6px"><h2 style="margin:0">التسجيلات</h2><span class="hint" id="pendingInfo" style="text-align:left"></span></div>
@@ -53,7 +53,7 @@
 <script src="js/meter_photo.js"></script>
 <script src="js/follow.js"></script>
 <script src="js/shopping.js"></script>
-<script src="js/main.js"></script>
 <script src="js/direct.js"></script>
+<script src="js/main.js"></script>
 </body>
 </html>
