@@ -15,7 +15,21 @@ const KIND_AR={expense:'مصروف',electricity:'قراءة كهرباء',check:
 let VIEW={pid:null,filter:'all',cat:''};
 async function pendingChanges(){const m={};for(const e of await allEntries())if(!e.uploaded_at&&(e.type==='edit'||e.type==='delete'))m[e.data.kind+':'+e.data.id]=e;return m}
 const withChange=(rec,ch)=>ch&&ch.type==='edit'?{...rec,...ch.data.changes}:rec;
-const tag=ch=>ch?(ch.type==='delete'?'<span class="st wait">بينحذف</span>':'<span class="st edit">بانتظار الحفظ</span>'):'';
+const tag=ch=>!ch?'':ch.rejected?'<span class="st no">ما انضاف</span>':ch.type==='delete'?'<span class="st wait">بينحذف</span>':'<span class="st edit">بانتظار الحفظ</span>';
+// A month's expenses with the changes waiting on the phone: the record, its change (c), and how it stands with it (x, gone).
+// A change that was refused changed nothing.
+async function expensesOf(pid){const ch=await pendingChanges();return (CAT?.expenses?.[pid]||[]).map(rec=>{const c=ch['expense:'+rec.id],on=!!c&&!c.rejected;return {rec,c,x:on?withChange(rec,c):rec,gone:on&&c.type==='delete'}})}
+// What is still to pay of an expense: what is left of its amount, or its budget while it has no amount yet.
+const toPay=x=>{const left=Number(x.actual||0)-Number(x.paid_amount||0);return left>.0005?left:x.status!=='Paid'&&!(x.actual>0)?Number(x.budget||0):0};
+// "I paid it": all of it, today. Saved like a change made in its form, so it can be taken back there.
+async function markPaid(id){
+  const old=(await pendingChanges())['expense:'+id],e=findRecord('expense',id);if(!e||(old&&!old.rejected))return;
+  const known=e.actual>0,all=Number(known?e.actual:e.budget),due=money(toPay(e));
+  if(!confirm(!known?`دفعت «${e.name}»؟ بينسجّل ${due} زي الميزانية. إذا المبلغ غير، افتح المصروف واكتبه.`:e.paid_amount>0?`دفعت الباقي من «${e.name}»؟ ${due}`:`دفعت «${e.name}»؟ ${due}`))return;
+  const changes={...(known?{}:{actual:all}),status:'Paid',paid_amount:all,payment_date:today()};
+  if(old)await delEntry(old.id);
+  await putEntry(newEntry('edit',{kind:'expense',id:Number(id),v:e.v,label:e.name,changes,before:Object.fromEntries(Object.keys(changes).map(k=>[k,e[k]??null]))},VIEW.pid));
+  toast(`«${e.name}» مدفوع ✓`);await viewScreen();syncNow()}
 
 async function viewScreen(){
   if(!CAT)return toast('حدّث القوائم من Drive أول',true);
@@ -24,9 +38,13 @@ async function viewScreen(){
   const catOf=e=>(e.category||'').trim()||'—',allEx=CAT.expenses?.[pid]||[];
   const cats={};for(const e of allEx){const k=catOf(e);cats[k]=(cats[k]||0)+Number(e.actual||0)}
   if(VIEW.cat&&!(VIEW.cat in cats))VIEW.cat='';
-  const ex=allEx.filter(e=>(VIEW.filter==='all'||Number(e.actual)-Number(e.paid_amount||0)>0.0005)&&(!VIEW.cat||catOf(e)===VIEW.cat));
+  const ex=(await expensesOf(pid)).filter(({rec,x})=>(VIEW.filter==='all'||toPay(x)>0)&&(!VIEW.cat||catOf(rec)===VIEW.cat));
+  // One that is not paid has "I paid it" beside it, unless a change of it is still waiting.
+  const line=({rec,c,x,gone})=>{const due=toPay(x),more=due&&!(x.actual>0)?` · الميزانية ${money(due)}`:due&&x.paid_amount>0?` · باقي ${money(due)}`:'',edit=`data-edit="expense:${rec.id}"`;
+    const text=`<span class="grow"><span>${esc(x.name)} ${tag(c)}</span><small>${esc(x.category||'')}${more}</small></span><span style="text-align:left"><b class="num">${money(x.actual)}</b><br>${badge(x.status)}</span>`;
+    return due&&!closed&&(!c||c.rejected)?`<div class="line"><button ${edit}>${text}</button><button class="btn soft" data-paid="${rec.id}">دفعته</button></div>`:`<button class="line ${gone?'gone':''}" ${edit}>${text}</button>`};
   const catBar=Object.keys(cats).length<2?'':`<div class="kpis" style="margin-bottom:10px">${[['',S.actual??allEx.reduce((t,e)=>t+Number(e.actual||0),0),'الكل'],...Object.entries(cats).sort((a,b)=>b[1]-a[1]).map(([k,v])=>[k,v,k])]
-    .map(([k,v,l])=>`<button type="button" class="kpi" data-cat="${esc(k)}" style="text-align:start;${VIEW.cat===k?'border-color:var(--brand);box-shadow:0 0 0 3px rgba(91,92,240,.15)':''}"><small>${esc(l)}</small><b class="num">${money(v)}</b></button>`).join('')}</div>`;
+    .map(([k,v,l])=>`<button type="button" class="kpi" data-cat="${esc(k)}" style="${VIEW.cat===k?'border-color:var(--brand);box-shadow:0 0 0 3px rgba(91,92,240,.15)':''}"><small>${esc(l)}</small><b class="num">${money(v)}</b></button>`).join('')}</div>`;
   const rd=CAT.readings?.[pid]||{},pe=withChange(p,ch['period:'+pid]);
   const util=(kind,r)=>{if(!r)return '';const c=ch[kind+':'+r.id],x=withChange(r,c);
     return `<button class="line ${c?.type==='delete'?'gone':''}" data-edit="${kind}:${r.id}"><span class="grow"><span>${kind==='electricity'?'⚡ الكهرباء':'💧 المياه'} ${tag(c)}</span><small>البيت ${money(x.apartment_amount)} · الروف ${money(x.roof_amount)}${kind==='electricity'?` · السيارة ${money(x.car_amount)}`:''}</small></span>${badge(x.status)}</button>`};
@@ -42,14 +60,15 @@ async function viewScreen(){
      <button class="btn soft" id="roofBtn" style="margin-top:10px">🧾 كشف الروف لهالشهر</button>
      <button class="btn soft" id="landlordBtn" style="margin-top:8px">📊 صور صاحب الشقة</button></div>`:''}
    ${catBar}
-   <div class="card"><div class="seg"><button type="button" data-f="all" class="${VIEW.filter==='all'?'on':''}">كل المصاريف</button><button type="button" data-f="unpaid" class="${VIEW.filter==='unpaid'?'on':''}">غير المدفوع</button></div>
-    ${ex.length?ex.map(e=>{const c=ch['expense:'+e.id],x=withChange(e,c);return `<button class="line ${c?.type==='delete'?'gone':''}" data-edit="expense:${e.id}"><span class="grow"><span>${esc(x.name)} ${tag(c)}</span><small>${esc(x.category||'')}</small></span><span style="text-align:left"><b class="num">${money(x.actual)}</b><br>${badge(x.status)}</span></button>`}).join(''):'<div class="empty">ما في مصاريف.</div>'}</div>
-   <div class="card"><div class="sub">الأقساط والديون</div>${(CAT.obligations||[]).map(o=>`<button class="line" data-ob="${o.id}"><span class="grow"><span>${esc(o.name)}</span><small>${o.monthly_amount?`القسط ${money(o.monthly_amount)} · `:''}${(o.payments||[]).length} دفعات</small></span><b class="num">باقي ${money(o.remaining)}</b></button>`).join('')||'<div class="empty">ما في أقساط.</div>'}</div>
+   <div class="card" id="vList"><div class="seg"><button type="button" data-f="all" class="${VIEW.filter==='all'?'on':''}">كل المصاريف</button><button type="button" data-f="unpaid" class="${VIEW.filter==='unpaid'?'on':''}">غير المدفوع</button></div>
+    ${ex.map(line).join('')||`<div class="empty">${allEx.length&&VIEW.filter==='unpaid'?'كله مدفوع ✓':'ما في مصاريف.'}</div>`}</div>
+   <div class="card"><div class="sub">الأقساط والديون</div>${(CAT.obligations||[]).map(o=>`<button class="line" data-ob="${o.id}"><span class="grow"><span>${esc(o.name)}</span><small>${o.monthly_amount?`القسط ${money(o.monthly_amount)} · `:''}${(o.payments||[]).length} دفعات</small></span><b>باقي ${money(o.remaining)}</b></button>`).join('')||'<div class="empty">ما في أقساط.</div>'}</div>
    <p class="hint" style="text-align:center">البيانات من آخر تحديث للقوائم: ${dmy(CAT.generated_at)}. التعديلات بتنحفظ بالبرنامج أول ما يصير في نت.</p>`,'my_data');
   $('#vMonth').onchange=()=>{VIEW.pid=$('#vMonth').value;viewScreen()};
   sheet.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{VIEW.filter=b.dataset.f;viewScreen()});
   sheet.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{VIEW.cat=b.dataset.cat;viewScreen()});
   sheet.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{if(closed)return toast('الشهر مسكّر',true);const [k,id]=b.dataset.edit.split(':');editRecord(k,id)});
+  sheet.querySelectorAll('[data-paid]').forEach(b=>b.onclick=()=>{b.disabled=true;markPaid(b.dataset.paid).finally(()=>b.disabled=false)});
   sheet.querySelectorAll('[data-ob]').forEach(b=>b.onclick=()=>paymentsScreen(b.dataset.ob));
   $('#roofBtn')&&($('#roofBtn').onclick=()=>roofScreen(pid));
   $('#landlordBtn')&&($('#landlordBtn').onclick=()=>landlordScreen());
@@ -293,9 +312,6 @@ const HEATING=50;   // watts: the breakers stay on with the AC on standby or the
 const DEV_ORDER=['living','bedroom','geyser','dryer'],DEV_ICON={living:'❄️',bedroom:'❄️',geyser:'🔥',dryer:'👕'};
 // What the box runs on each device's breaker or account: the power command's target.
 const DEV_TARGET={living:'breaker',bedroom:'samsung',geyser:'geyser'};
-// Using power now (the home screen counts these).
-const deviceRunning=x=>{const L=x.live;if(!L||L.online===false)return false;
-  return x.key==='dryer'?L.state==='run':x.key==='bedroom'?!!L.on:!!L.on&&L.power>=HEATING};
 // Minutes since the box last put its readings on Drive: every minute while it is awake.
 const boxAge=()=>{const t=CAT?.box_at?new Date(String(CAT.box_at).replace(' ','T')).getTime():NaN;return isNaN(t)?null:Math.max(0,Math.round((Date.now()-t)/60000))};
 const ago=m=>m<1?'هلأ':m<60?`${m} دقيقة`:m<1440?`${Math.round(m/60)} ساعة`:`${Math.round(m/1440)} يوم`;
@@ -370,7 +386,7 @@ function enPeriods(d){
     // A month that starts late (on the 26th) is named after the calendar month most of its days are in.
     const name=(m,opt)=>enDay(d.month_start_day>=15?m.last:m.first).toLocaleDateString('ar-u-nu-latn',opt);
     return [{label:`${name(months[0],{month:'short',year:'numeric'})} – ${name(months[months.length-1],{month:'short',year:'numeric'})}`,
-      items:months.map(m=>({label:`${name(m,{month:'long',year:'numeric'})} (${enDm(m.first)} – ${enDm(m.last)})`,tick:name(m,{month:'short'}).slice(0,3),month:m}))}];
+      items:months.map((m,i)=>({label:`${name(m,{month:'long',year:'numeric'})} (${enDm(m.first)} – ${enDm(m.last)})`,tick:months.length<9||(months.length-1-i)%2===0?name(m,{month:'short'}).slice(0,3):'',month:m}))}];
   }
   if(EN.tab==='weekly'){   // 12 weeks a page, weeks from Sunday
     const end=enDay(d.today);end.setDate(end.getDate()-end.getDay());const out=[];
@@ -380,7 +396,7 @@ function enPeriods(d){
     return out;
   }
   return months.map(m=>{const items=[];for(let x=enDay(m.first);enIso(x)<=m.last;x.setDate(x.getDate()+1))items.push({label:enDm(enIso(x)),from:enIso(x),to:enIso(x),future:enIso(x)>d.today});
-    items.forEach((it,i)=>it.tick=i===0||i===items.length-1||i%7===0?it.label:'');return {label:`${enDm(m.first)} – ${enDm(m.last)}`,items}});
+    items.forEach((it,i)=>it.tick=i===0||i===items.length-1||(i%7===0&&items.length-1-i>3)?it.label:'');return {label:`${enDm(m.first)} – ${enDm(m.last)}`,items}});
 }
 const enTotal=(dict,from,to)=>{let t=0,any=false;for(const [k,v] of Object.entries(dict||{}))if(k>=from&&k<=to){t+=v;any=true}return any?t:null};
 function energyScreen(){
@@ -397,7 +413,7 @@ function energyScreen(){
       return `<button data-bar="${i}" aria-label="${esc(x.label)}" style="flex:1;height:100%;display:flex;flex-direction:column-reverse;padding:0;border:0;background:none;opacity:${op}">${sums[i]
         ?x.parts.map((v,j)=>v?`<span style="display:block;height:${Math.max(2,v/top*116)}px;background:${EN_COLOR[series[j].key]}"></span>`:'').join('')
         :'<span style="display:block;height:2px;background:var(--border,#e5e7eb)"></span>'}</button>`}).join('')}</div>
-    <div style="display:flex;direction:ltr;font-size:11px;color:var(--muted)">${items.map(x=>`<span style="flex:1;text-align:center;white-space:nowrap;overflow:visible">${esc(x.tick||'')}</span>`).join('')}</div>`;
+    <div style="display:flex;direction:ltr;font-size:13px;color:var(--muted)">${items.map(x=>`<span style="flex:1;text-align:center;white-space:nowrap;overflow:visible">${esc(x.tick||'')}</span>`).join('')}</div>`;
   const picked=sel==null?'<p class="hint" style="margin:6px 0 0">اكبس على أي عمود لتشوف رقمه.</p>'
     :`<div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--soft,#f4f5fb)"><b>${enLabel(items[sel].label)}</b><br>${enKw(sums[sel])}
       ${series.length>1?`<br><small class="hint">${series.map((s,j)=>`${enDot(s.key)} ${EN_NAME[s.key]} ${items[sel].parts[j]==null?'—':num(items[sel].parts[j],2)}`).join(' · ')}</small>`:''}</div>`;
@@ -408,7 +424,7 @@ function energyScreen(){
     // The breaker stays on with the AC on standby (a few watts): only real use counts as running.
     return L.online!==false&&L.on&&(x.key!=='living'||L.power>=50)?`<span class="st done">شغّال · ${num(L.power,0)} W</span>`:''};
   const tab=(k,l)=>`<button type="button" class="${EN.tab===k?'on':''}" data-tab="${k}">${l}</button>`;
-  const chip=(k,l)=>`<button type="button" class="${EN.device===k?'on':''}" data-dev="${k}" style="font-size:12.5px;padding:8px 4px">${k!=='all'?enDot(k)+' ':''}${l}</button>`;
+  const chip=(k,l)=>`<button type="button" class="${EN.device===k?'on':''}" data-dev="${k}" style="font-size:13.5px;padding:8px 4px">${k!=='all'?enDot(k)+' ':''}${l}</button>`;
   const short={living:'الصالون',bedroom:'غرفة النوم',dryer:'النشافة',geyser:'الجيزر'};
   openSheet(`${head('⚡ الطاقة')}
    <div class="kpis"><div class="kpi"><small>هالشهر (<bdi dir="ltr">${enDm(d.month_first)} – ${enDm(d.month_last)}</bdi>)</small><b class="num">${enKw(d.month_kwh)}</b>
@@ -421,7 +437,7 @@ function energyScreen(){
       return `<div style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
         <span>${enDot(x.key)} <b>${EN_NAME[x.key]}</b> ${live(x)}</span><span>${enKw(x.month_kwh)} <small class="hint" dir="ltr">${num(share,0)}%</small></span></div>
         <div style="height:8px;border-radius:9px;background:var(--border,#eef0f5);margin-top:6px;overflow:hidden"><div style="height:100%;width:${share}%;background:${EN_COLOR[x.key]}"></div></div>
-        <small class="hint">الشهر الماضي ${num(x.last_month_kwh,2)} · اليوم ${num(x.today_kwh,2)} kWh</small></div>`}).join('')}</div>
+        <small class="hint">الشهر الماضي ${num(x.last_month_kwh,2)} · اليوم <bdi>${num(x.today_kwh,2)} kWh</bdi></small></div>`}).join('')}</div>
    <div class="card"><div class="sub">السجل</div>
     <div class="seg" style="margin-bottom:6px">${tab('hourly','ساعة')}${tab('daily','يوم')}${tab('weekly','أسبوع')}${tab('monthly','شهر')}</div>
     <div class="seg">${chip('all','الكل')}${d.devices.map(x=>chip(x.key,short[x.key])).join('')}</div>
@@ -441,20 +457,21 @@ function energyScreen(){
 
 // ---------- debts and installments: the details and every payment ----------
 const OB_KIND={installment:'قسط',owed_to_me:'إلي عند حدا',i_owe:'علي لحدا'};
+const isLate=o=>!!o.open&&!!o.next_due_date&&o.next_due_date<today();   // of today, also when the lists are older
 const findOb=oid=>[...(CAT.obligations||[]),...(CAT.archived_obligations||[])].find(x=>String(x.id)===String(oid));
 async function debtsScreen(){
   if(!CAT)return toast('حدّث القوائم من Drive أول',true);
   const ch=await pendingChanges(),fresh=(await allEntries()).filter(e=>e.type==='obligation'&&!e.uploaded_at);
   const obs=(CAT.obligations||[]).slice().sort((a,b)=>(b.open-a.open)||String(a.next_due_date||'9').localeCompare(String(b.next_due_date||'9')));
   const sum=k=>obs.filter(o=>o.kind===k&&o.open).reduce((t,o)=>t+Number(o.remaining||0),0);
-  const bar=p=>`<div style="height:6px;border-radius:9px;background:#eef0f5;margin-top:6px;overflow:hidden"><div style="height:100%;width:${Math.min(100,Math.max(0,Number(p)||0))}%;background:var(--green)"></div></div>`;
+  const bar=p=>`<div style="height:6px;border-radius:9px;background:var(--border);margin-top:6px;overflow:hidden"><div style="height:100%;width:${Math.min(100,Math.max(0,Number(p)||0))}%;background:var(--green)"></div></div>`;
   const arch=CAT.archived_obligations||[];
   openSheet(`${head('الديون والأقساط')}
    <div class="kpis"><div class="kpi"><small>باقي الأقساط</small><b class="num">${money(sum('installment'))}</b></div><div class="kpi"><small>علي لحدا</small><b class="num">${money(sum('i_owe'))}</b></div>
     <div class="kpi wide"><small>إلي عند الناس</small><b class="num">${money(sum('owed_to_me'))}</b></div></div>
    <button class="btn" id="dNew" style="margin-bottom:12px">➕ دين أو قسط جديد</button>
    ${fresh.length?`<div class="card"><div class="sub">لسا ما انرفعوا</div>${fresh.map(e=>`<div class="line"><span class="grow"><span>${esc(e.data.name)} <span class="st edit">بانتظار الحفظ</span></span><small>${OB_KIND[e.data.kind]||''}</small></span><b class="num">${money(e.data.total_amount)}</b></div>`).join('')}</div>`:''}
-   <div class="card">${obs.length?obs.map(o=>`<button class="line" data-ob="${o.id}" style="display:block"><span style="display:flex;justify-content:space-between;gap:8px"><span class="grow"><span>${esc(o.name)} <span class="st ${o.open?(o.overdue?'wait':'part'):'done'}" style="display:inline-block">${o.open?(o.overdue?'متأخر':OB_KIND[o.kind]||''):'خلص ✓'}</span> ${tag(ch['obligation:'+o.id])}</span>
+   <div class="card">${obs.length?obs.map(o=>`<button class="line" data-ob="${o.id}" style="display:block"><span style="display:flex;justify-content:space-between;gap:8px"><span class="grow"><span>${esc(o.name)} <span class="st ${o.open?(isLate(o)?'wait':'part'):'done'}" style="display:inline-block">${o.open?(isLate(o)?'متأخر':OB_KIND[o.kind]||''):'خلص ✓'}</span> ${tag(ch['obligation:'+o.id])}</span>
       <small>${o.next_due_date?`الاستحقاق الجاي ${dmy(o.next_due_date)}`:o.counterparty?esc(o.counterparty):''}</small></span><span style="text-align:left"><b class="num">${money(o.remaining)}</b><br><small>باقي</small></span></span>${bar(o.progress)}</button>`).join('')
      :'<div class="empty">ما في ديون أو أقساط.</div>'}</div>
    ${arch.length?`<div class="card"><div class="sub">المؤرشفة (${arch.length})</div>${arch.map(o=>`<button class="line" data-ob="${o.id}"><span class="grow"><span>${esc(o.name)} ${tag(ch['obligation:'+o.id])}</span><small>${OB_KIND[o.kind]||''}</small></span><b class="num">${money(o.total)}</b></button>`).join('')}</div>`:''}`,'debts');
@@ -471,7 +488,7 @@ async function debtDetail(oid){
     <div class="kpi wide"><small>الإجمالي · ${num(o.progress,1)}% انْدفع</small><b class="num">${money(o.total)}</b></div></div>
    <div class="card">${row('النوع',OB_KIND[o.kind]||o.kind)}${o.counterparty?row('مع مين',esc(o.counterparty)):''}${o.monthly_amount?row('القسط الشهري',money(o.monthly_amount)):''}
      ${o.kind==='installment'?row('الأقساط المدفوعة',inst):''}${o.first_due_date?row('أول استحقاق',dmy(o.first_due_date)):''}
-     ${o.next_due_date?row(o.overdue?'<span style="color:var(--red)">الاستحقاق الجاي (متأخر)</span>':'الاستحقاق الجاي',dmy(o.next_due_date)):''}
+     ${o.next_due_date?row(isLate(o)?'<span style="color:var(--red)">الاستحقاق الجاي (متأخر)</span>':'الاستحقاق الجاي',dmy(o.next_due_date)):''}
      ${o.notes?`<p class="hint">${esc(o.notes)}</p>`:''}</div>
    <div class="card"><div class="sub">كل الدفعات (${(o.payments||[]).length})</div>${(o.payments||[]).map(p=>{const c=ch['payment:'+p.id],x=withChange(p,c);return `<button class="line ${c?.type==='delete'?'gone':''}" data-pay="${p.id}"><span class="grow"><span>${dmy(x.paid_on)} ${tag(c)}</span><small>${esc(x.notes||'')}</small></span><b class="num">${money(x.amount)}</b></button>`}).join('')||'<div class="empty">ما في دفعات.</div>'}</div>
    ${o.open?'<button class="btn" id="dPay">💳 سجّل دفعة</button>':''}
@@ -481,7 +498,7 @@ async function debtDetail(oid){
    ${mine?'<button class="btn white" id="dUndo" style="margin-top:10px">ألغِ الطلب اللي لسا ما انرفع</button>':''}
    <button class="btn white" id="dBack" style="margin-top:10px">رجوع للديون</button>`,'debt:'+oid);
   $('#dBack').onclick=debtsScreen;
-  $('#dPay')&&($('#dPay').onclick=()=>{paymentForm();const s=$('#fOb');if(s){s.value=String(o.id);s.dispatchEvent(new Event('change'))}});
+  $('#dPay')&&($('#dPay').onclick=()=>payDebt(o.id));
   sheet.querySelectorAll('[data-pay]').forEach(b=>b.onclick=()=>editRecord('payment',b.dataset.pay,()=>debtDetail(o.id)));
   $('#dEdit').onclick=()=>obligationForm(o);
   $('#dArch').onclick=()=>{const to=arch?'active':'archived';
@@ -490,6 +507,8 @@ async function debtDetail(oid){
   $('#dDel')&&($('#dDel').onclick=()=>{if(confirm(`تحذف "${o.name}"؟ بينحذف من البرنامج أول ما يصير في نت.`))queueObligation(o,'delete',{before:{}},'انحفظ طلب الحذف ✓')});
   $('#dUndo')&&($('#dUndo').onclick=async()=>{if(await takeBack(mine.id))toast('انلغى الطلب');debtDetail(o.id)});
 }
+// The payment form with this debt chosen.
+function payDebt(id){paymentForm();const s=$('#fOb');if(s){s.value=String(id);s.dispatchEvent(new Event('change'))}}
 // An edit or delete of a debt, saved like the other edits (editRecord) and checked against the version the phone saw.
 async function queueObligation(o,type,data,msg){
   if(!o.v)return toast('حدّث القوائم من Drive أول، وبعدين جرّب',true);
