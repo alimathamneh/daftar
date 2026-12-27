@@ -70,9 +70,8 @@ async function shoppingScreen(){
     ${v.items.map(x=>`<div class="shop-row ${x.in_cart?'done':''}"><label><input type="checkbox" data-c="${x.id}" ${x.in_cart?'checked':''}><span>${esc(x.name)}</span>${x.qty?`<small>${esc(x.qty)}</small>`:''}${x.added_by||x.by?`<small style="color:var(--brand)">— ${esc(x.added_by||x.by)}</small>`:''}</label>
       <button class="star ${isStaple(x.name)?'on':''}" data-s="${x.id}" aria-label="دايم">★</button><button data-d="${x.id}" aria-label="حذف">✕</button></div>`).join('')}</div>
    ${v.items.some(x=>x.in_cart)?'<button class="btn" id="sDone">✓ خلصت التسوّق</button>':''}
-   <p class="hint" style="text-align:center">★ = بنشتريه كل مرة. ${shared?'التغييرات بتوصل للبيت خلال دقيقتين.':'القائمة نفسها بالبرنامج عالكمبيوتر.'}</p>`);
+   <p class="hint" style="text-align:center">★ = بنشتريه كل مرة. ${shared?'التغييرات بتوصل للبيت خلال دقيقتين.':'القائمة نفسها بالبرنامج عالكمبيوتر.'}</p>`,'shopping');
   if(shared){net();$('#shopSync').onclick=e=>withBusy(e.currentTarget,()=>sharedSync(true));$('#shopSettings').onclick=openSettings}
-  else $('#closeSheet').onclick=closeSheet;
   $('#shopForm').onsubmit=e=>{e.preventDefault();const name=val('sName');if(!name)return;if(v.items.some(x=>x.name===name&&!x.in_cart))return toast('موجود بالقائمة');
     shopChange([{id:uid(),name,qty:val('sQty'),in_cart:0,staple:0,deleted:0}])};
   const find=id=>v.items.find(x=>x.id===id);
@@ -107,14 +106,13 @@ async function gasScreen(){
     <div class="field"><label>التاريخ</label><input id="gDate" type="date" value="${today()}"></div></div>
     <div class="field"><label>السعر (اختياري)</label><input id="gPrice" type="number" inputmode="decimal" step="0.001"></div>
     <p class="hint">إذا كتبت السعر، بينسجّل كمصروف "غاز" بأول شهر مفتوح.</p>
-    <button class="btn" id="gSave">🔥 سجّل التبديل</button></div>`);
-  $('#closeSheet').onclick=closeSheet;
+    <button class="btn" id="gSave">🔥 سجّل التبديل</button></div>`,'gas');
   $('#gSave').onclick=async()=>{const cyl=val('gName')||'المطبخ',day=val('gDate'),price=numv('gPrice');if(!day)return toast('اختار التاريخ',true);
     const mk=(type,data,pid)=>({id:crypto.randomUUID(),type,created_at:new Date().toISOString(),period_id:pid?Number(pid):null,period_label:pid?periodLabel(pid):'',data,photos:[]});
     await putEntry(mk('gas',{id:crypto.randomUUID().replace(/-/g,''),cylinder:cyl,swapped_on:day,price,by:MYNAME}));
     const pid=openPeriods()[0]?.id;
     if(price>0&&pid)await putEntry(mk('expense',{mode:'new',name:'غاز',category:'الاحتياجات',section:'apartment',amount:price,paid:true,date:day,notes:`جرة ${cyl}`},pid));
-    toast('انسجّل التبديل ✓');gasScreen();syncNow()};
+    toast('انسجّل التبديل ✓');await gasScreen();syncNow()};
 }
 
 // In shopping-only mode the shopping list is the whole app.
