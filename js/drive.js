@@ -8,13 +8,14 @@ const SCOPE_FULL='https://www.googleapis.com/auth/drive.file',SCOPE_SHOP='https:
 // Always the folder address (".../" not ".../index.html"), so it matches the one redirect URI saved in Google Cloud.
 const appUrl=()=>location.origin+location.pathname.replace(/index\.html$/,'');
 async function signIn(next){const cid=await kvGet('client_id');if(!cid){openSettings();return toast('حط رقم Google Client ID بالإعدادات أول',true)}
-  const state=crypto.getRandomValues(new Uint32Array(2)).join('-');await kvSet('oauth',{state,next});
+  const state=crypto.getRandomValues(new Uint32Array(2)).join('-');await settled;await kvSet('oauth',{state,next,place:placeNow()});
   location.href='https://accounts.google.com/o/oauth2/v2/auth?'+new URLSearchParams({client_id:cid,redirect_uri:appUrl(),response_type:'token',scope:MODE==='shop'?SCOPE_SHOP:SCOPE_FULL,include_granted_scopes:'true',state})}
 async function takeRedirect(){if(!location.hash.includes('access_token')&&!location.hash.includes('error='))return null;
   const h=new URLSearchParams(location.hash.slice(1));history.replaceState(null,'',appUrl());const saved=await kvGet('oauth');await kvDel('oauth');
-  if(h.get('error'))return toast('ما تم الربط مع Google: '+h.get('error'),true),null;
-  if(!saved||saved.state!==h.get('state'))return toast('رد Google غير متوقع، جرّب مرة ثانية',true),null;
-  await kvSet('token',{value:h.get('access_token'),exp:Date.now()+(Number(h.get('expires_in')||3000)-120)*1000});return saved.next||null}
+  const back=()=>comeBack(saved?.place).catch(e=>{console.warn(e);goHome()});
+  if(h.get('error'))return await back(),toast('ما تم الربط مع Google: '+h.get('error'),true),null;
+  if(!saved||saved.state!==h.get('state'))return await back(),toast('رد Google غير متوقع، جرّب مرة ثانية',true),null;
+  await kvSet('token',{value:h.get('access_token'),exp:Date.now()+(Number(h.get('expires_in')||3000)-120)*1000});await back();return saved.next||null}
 async function validToken(){const t=await kvGet('token');return t&&t.exp>Date.now()?t.value:null}
 async function token(next){const t=await kvGet('token');if(t&&t.exp>Date.now())return t.value;await signIn(next);return null}
 async function gapi(tok,url,opt={}){const r=await fetch(url,{...opt,headers:{Authorization:'Bearer '+tok,...(opt.headers||{})}});
@@ -45,7 +46,7 @@ async function refreshCatalog(silent=false){
     // The other phone's shopping changes come in here too; a problem there never blocks the lists.
     try{data=await Direct.shopExchange(tok,key,data)}catch(err){if(err.reauth)throw err;console.warn('shared shopping',err)}
     const changed=!CAT||JSON.stringify({...CAT,generated_at:0})!==JSON.stringify({...data,generated_at:0});
-    await kvSet('key',key);await kvSet('catalog',data);CAT=data;await pruneShopping();renderHome();
+    await kvSet('key',key);await kvSet('catalog',data);CAT=data;await pruneShopping();renderHome();if(changed)refreshOpen();
     // By itself it doesn't cover a message still being read.
     if(!silent||(changed&&!$('#toast').classList.contains('show')))toast('تم تحديث القوائم ✓');
   }catch(e){if(e.reauth){if(!silent)signIn('refresh');else renderHome()}else if(!silent)toast(e.message,true)}
@@ -88,7 +89,7 @@ async function uploadOnce(silent){
     const failed=Object.keys(res.failed).length;
     if(done||failed)toast((done?`انحفظ بالبرنامج ✓ (${done})`:'')+(failed?`${done?' · ':''}${failed} ما انضافوا، شوف السبب تحت`:''),!done);
   }catch(err){if(err.reauth&&!silent)signIn('upload');else if(!silent||!err.reauth)toast(err.message,true)}
-  finally{btn.disabled=false;renderHome()}
+  finally{btn.disabled=false;renderHome();refreshOpen()}
 }
 // Right after saving something: upload now; if the Google sign-in has run out, sign in again straight away
 // (the person just tapped Save, so going to Google is expected), and the upload continues on return.
