@@ -34,11 +34,13 @@ const lastHint=v=>v==null?'':`آخر رقم: <span class="num">${num(v)}</span>`
 const asFilled=id=>$('#'+id).value===$('#'+id).defaultValue;   // still the number the box started with
 
 // ---------- the list ----------
+// Home without the car, as a bill splits it (the car pays by its share of home's kWh); unknown while the car isn't read.
+const alone=split=>split?.used.car==null?null:{kwh:Math.max(split.used.home-split.used.car,0),jod:Math.max(split.cost.home-split.cost.car,0)};
 function figures({split,total,expected,readings}){
-  const tile=(label,value,...small)=>`<div class="kpi"><small>${label}</small><b>${value}</b>${small.filter(Boolean).map(x=>`<small>${x}</small>`).join('')}</div>`;
+  const apart=alone(split),noCar=split&&'اقرأ عداد السيارة كمان',tile=(label,value,...small)=>`<div class="kpi"><small>${label}</small><b>${value}</b>${small.filter(Boolean).map(x=>`<small>${x}</small>`).join('')}</div>`;
   if(!split&&!total)return `<p class="hint">${readings.length?'اقرأ العداد الرئيسي كمان، وبتطلع المبالغ هون.':'ما في قراءات بعد آخر فاتورة. اكتب أرقام العدادات تحت، وبيطلعلك قديش صرفت إنت وقديش صرف الروف.'}</p>`;
-  return `<div class="kpis" style="margin-bottom:6px">${tile('البيت (الشقة + السيارة)',jd(split?.cost.home),split?kw(split.used.home):'اقرأ عداد الروف مع الرئيسي',split?.used.car?`منها السيارة ${kw(split.used.car)}`:'')}
-    ${tile('الروف',jd(split?.cost.roof),split&&kw(split.used.roof))}${tile('المجموع لحد هسا',jd(total?.cost.total),total&&kw(total.used.total))}
+  return `<div class="kpis" style="margin-bottom:6px">${tile('البيت (الشقة + السيارة)',jd(split?.cost.home),split?kw(split.used.home):'اقرأ عداد الروف مع الرئيسي')}${tile('البيت (مستقل)',jd(apart?.jod),apart?kw(apart.kwh):noCar)}
+    ${tile('السيارة (مستقل)',jd(apart&&split.cost.car),apart?kw(split.used.car):noCar)}${tile('الروف (مستقل)',jd(split?.cost.roof),split&&kw(split.used.roof))}${tile('المجموع لحد هسا',jd(total?.cost.total),total&&kw(total.used.total))}
     ${tile('الفاتورة المتوقعة',jd(expected?.total,0),!expected?'بتبيّن بعد 3 أيام من الفاتورة':expected.home!=null&&`البيت ${jd(expected.home,0)}`,expected?.roof!=null&&`الروف ${jd(expected.roof,0)}`)}</div>
    <p class="hint" style="margin:0">${split&&total&&split.day!==total.day?`البيت والروف لحد قراءة ${dmy(split.day)}، والمجموع لحد ${dmy(total.day)}.`:`محسوبة لحد قراءة ${dmy((total||split).day)}، ومعها حصة كل واحد من الرسوم.`}</p>`;
 }
@@ -148,9 +150,9 @@ async function billScreen(){
 
 // ---------- in the readings screen ----------
 // The month being followed, on top of the bills.
-async function followCard(){const {now}=await followData(),{split,total,expected}=now,line=(n,kwh,cost)=>`<div class="line"><span class="grow"><span>${n}</span></span><b>${kwh==null?'':kw(kwh)+' · '}${cost}</b></div>`;
+async function followCard(){const {now}=await followData(),{split,total,expected}=now,apart=alone(split),line=(n,kwh,cost)=>`<div class="line"><span class="grow"><span>${n}</span></span><b>${kwh==null?'':kw(kwh)+' · '}${cost}</b></div>`;
   return `<div class="card"><div class="sub">${now.bill_day?`شهر ${billMonth(now.bill_day)} لحد هسا`:'متابعة الكهرباء'}</div>
-   ${split?line('البيت (مع السيارة)',split.used.home,jd(split.cost.home))+line('الروف',split.used.roof,jd(split.cost.roof)):total?line('المجموع',total.used.total,jd(total.cost.total)):'<p class="hint" style="margin-top:0">ما في قراءات بعد آخر فاتورة.</p>'}
+   ${split?line('البيت (الشقة + السيارة)',split.used.home,jd(split.cost.home))+line('البيت (مستقل)',apart?.kwh,jd(apart?.jod))+line('السيارة (مستقل)',split.used.car,jd(apart&&split.cost.car))+line('الروف (مستقل)',split.used.roof,jd(split.cost.roof)):total?line('المجموع',total.used.total,jd(total.cost.total)):'<p class="hint" style="margin-top:0">ما في قراءات بعد آخر فاتورة.</p>'}
    ${expected?line('الفاتورة المتوقعة',null,jd(expected.total,0)):''}<button type="button" class="btn soft" id="goFollow" style="margin-top:8px">➕ قراءة جديدة أو فاتورة</button></div>`}
 // The readings that led to a saved bill: what each had used by then.
 function billReadings(x){const list=Direct.measure({main:x.main_prev,roof:x.roof_prev,car:x.car_prev},Direct.billChecks(CAT?.meters?.electricity||[],CAT?.checks||[],x.id),null);
