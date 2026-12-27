@@ -671,5 +671,5 @@ async function shopExchange(tok,key,cat){
   if(!listId||current!==await kvGet('shopPublished')){await putNamed(tok,folder,SHOP_LIST,listId,JSON.stringify({...(cat?.shopping||{}),updated_at:new Date().toISOString()}));await kvSet('shopPublished',current)}
   return cat}
 
-window.Direct={run,lists,liveNow,salt,shopExchange,command,fixBox,applyLive,calcElectric,calcWater,followUp,billGuess,feeRule,billChecks,measure,checkProblem,version,Store,Home,catalogFrom,libs};
+window.Direct={run,lists,liveNow,salt,shopExchange,command,fixBox,applyLive,calcElectric,calcWater,followUp,billGuess,feeRule,billChecks,measure,checkProblem,version,even,Store,Home,catalogFrom,libs};
 })();
