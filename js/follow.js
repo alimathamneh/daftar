@@ -77,25 +77,32 @@ function figures({split,total,expected,readings}){
 }
 // What each meter added since its last number before a reading, and home (the main meter less the roof's) since the last
 // time both were read: `by`, and `from` the day of that number (null: the bill the list starts from). With no bill, the
-// first reading has nothing before it.
+// first reading has nothing before it. The `_jod` ones are what it cost: the amount at this reading less the one at the
+// reading before, both as they are written in the list, so that they add up to it. The car has none: it pays a share of
+// home's amount, which moves also when it was not charged.
+const written=v=>v==null?null:Number(Number(v).toLocaleString('en-US',{maximumFractionDigits:2,useGrouping:false}));
+const ADDED=[['main',x=>x.used.total,['main']],['roof',x=>x.used.roof,['roof']],['car',x=>x.used.car,['car']],['home',x=>x.used.home,['main','roof']],
+  ['home_jod',x=>written(x.cost.home),['main','roof']],['roof_jod',x=>written(x.cost.roof),['main','roof']],['total_jod',x=>written(x.cost.total),['main']]];
 function added(readings,bill){
-  const last={},keys=['main','roof','car','home'];if(bill)for(const k of keys)last[k]={v:0,day:null};
+  const last={};
   return readings.map(x=>{const add={};
-    for(const k of keys){const v=x.used[k==='main'?'total':k];if(v==null)continue;
-      if(last[k]&&(k==='home'?x.main!=null||x.roof!=null:x[k]!=null))add[k]={by:Math.round((v-last[k].v)*1000)/1000,from:last[k].day};
+    for(const [k,value,meters] of ADDED){const v=value(x),was=last[k]||(bill?{v:0,day:null}:null);if(v==null)continue;
+      if(was&&meters.some(m=>x[m]!=null))add[k]={by:Math.round((v-was.v)*1000)/1000,from:was.day};
       last[k]={v,day:x.read_on}}
     return {...x,added:add}});
 }
-// It in words, "الفرق عن 26/12: رئيسي 52 · روف 35 · سيارة 0 · البيت 17". A number that is not of that day says its own.
-const addedLine=(x,bill)=>{const list=[...DIALS.map(([m,,,n])=>[n,x.added?.[m]]),['البيت',x.added?.home]].filter(([,a])=>a);if(!list.length)return '';
-  const dm=s=>dmy(s).slice(0,5),since=a=>a.from===null?(bill?`فاتورة ${dm(bill)}`:'الفاتورة اللي قبلها'):a.from===x.read_on?'قراءة قبلها بنفس اليوم':dm(a.from),head=since(list[0][1]);
-  return `<small class="added">الفرق عن ${head}: ${list.map(([n,a],i)=>`<span>${n} <b><bdi dir="ltr">${num(a.by,1)}</bdi></b>${since(a)===head?'':` (عن ${since(a)})`}${i<list.length-1?' ·':''}</span>`).join(' ')}</small>`};
+// It in words, "الفرق عن 10/05: رئيسي 40 · روف 10 · سيارة 0 · البيت 30", and where the list has amounts, what it cost:
+// "كلّف: البيت 3.00 · الروف 1.00 · المجموع 4.00 JOD". A number that is not of the first one's day says its own.
+const addedLine=(x,bill,cost)=>{const a=x.added||{},known=list=>list.filter(([k])=>a[k]),kwh=known([...DIALS.map(([m,,,n])=>[m,n]),['home','البيت']]),jod=cost?known([['home_jod','البيت'],['roof_jod','الروف'],['total_jod','المجموع']]):[];if(!kwh.length)return '';
+  const dm=s=>dmy(s).slice(0,5),since=k=>a[k].from===null?(bill?`فاتورة ${dm(bill)}`:'الفاتورة اللي قبلها'):a[k].from===x.read_on?'قراءة قبلها بنفس اليوم':dm(a[k].from),head=since(kwh[0][0]);
+  const words=(list,text)=>list.map(([k,n],i)=>`<span>${n} <b>${text(a[k].by,i===list.length-1)}</b>${since(k)===head?'':` (عن ${since(k)})`}${i<list.length-1?' ·':''}</span>`).join(' ');
+  return `<small class="added">الفرق عن ${head}: ${words(kwh,v=>`<bdi dir="ltr">${num(v,1)}</bdi>`)}${jod.length?`<br>كلّف: ${words(jod,(v,last)=>last?jd(v):jd(v).replace(' JOD',''))}`:''}</small>`};
 // One reading: its day and meters, what home and the roof used up to it (with the cost, in the running list), and what it
-// added to the one before. `bill` is the day of the bill the list starts from.
+// added to the one before (and what that cost). `bill` is the day of the bill the list starts from.
 const checkLine=(x,{own={},ch={},photos=0,cost=true,bill=null}={})=>{const side=(n,k)=>`<span class="ck"><small>${n} ${kw(x.used[k])}</small>${cost?`<b>${jd(x.cost[k])}</b>`:''}</span>`;
   return `<${cost?'button type="button"':'div'} class="line" data-ck="${x.id}"><span class="grow"><span>${dmy(x.read_on)}${photos?' 📷':''} ${own[x.id]?'<span class="st wait">بالآيفون</span>':tag(ch['check:'+x.id])}</span>
    <small>${dials(x)}</small>${x.over?`<small style="color:var(--amber)">${x.over==='roof'?'الروف أكثر من المجموع':'السيارة أكثر من البيت'}، تأكد من الأرقام.</small>`:''}</span>
-   <span>${x.used.home==null?`<span class="ck"><small>المجموع ${kw(x.used.total)}</small>${cost?`<b>${jd(x.cost.total)}</b>`:''}</span>`:side('البيت','home')+side('الروف','roof')}</span>${addedLine(x,bill)}</${cost?'button':'div'}>`};
+   <span>${x.used.home==null?`<span class="ck"><small>المجموع ${kw(x.used.total)}</small>${cost?`<b>${jd(x.cost.total)}</b>`:''}</span>`:side('البيت','home')+side('الروف','roof')}</span>${addedLine(x,bill,cost)}</${cost?'button':'div'}>`};
 async function followScreen(){
   const f=await followData(),{now}=f,s=now.start,shots=Object.fromEntries(f.checks.map(x=>[x.id,x.photos]));
   openSheet(`${head('⚡ الكهرباء')}${tabs('read')}
@@ -108,7 +115,7 @@ async function followScreen(){
     <p class="hint" style="margin-top:0">${s?'الخانات معبّاية بآخر أرقامك: غيّر العدادات اللي قرأتها، وامسح رقم أي عداد ما قرأته.':'اكتب العدادات اللي قرأتها واترك الباقي فاضي.'} القراءات بتضل هون، وما بينحسب شي قبل ما تعتمد الفاتورة. من الصور بتضل صور آخر قراءة بس، وبتنضاف للفاتورة لما تعتمدها.</p>
     <button class="btn" id="saveBtn">احفظ القراءة</button></div>
    ${now.readings.length?`<div class="card"><div class="sub">القراءات من آخر فاتورة</div>${added(now.readings,s.bill_id).reverse().map(x=>checkLine(x,{...f,photos:shots[x.id],bill:s.day})).join('')}
-    <p class="hint">المبالغ مجموعة من الفاتورة لحد يوم القراءة. اكبس على القراءة عشان تصلّحها أو تحذفها.</p></div>`:''}`);
+    <p class="hint">المبلغ جنب كل قراءة مجموع من الفاتورة لحد يومها، و«كلّف» هو مبلغ الفرق لحاله. اكبس على القراءة عشان تصلّحها أو تحذفها.</p></div>`:''}`);
   const range=m=>dialRangeOn(now,m,val('fDate')||today()),digital=(blobs,own)=>dialPhotos(blobs,range,own);
   bindTabs();bindPhotos(digital);drawPhotos();
   for(const [m,id] of DIALS)photoNumber(id,lastDial(now,m),CAT?.avg_use?.[m],digital);
