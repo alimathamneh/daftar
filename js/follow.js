@@ -25,10 +25,13 @@ async function followData(){
 }
 const tabs=on=>`<div class="seg">${[['read','قراءة متابعة'],['bill','نزلت الفاتورة']].map(([k,l])=>`<button type="button" data-tab="${k}" class="${on===k?'on':''}">${l}</button>`).join('')}</div>`;
 const bindTabs=()=>{sheet.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>b.dataset.tab==='read'?followScreen():billScreen());$('#closeSheet').onclick=closeSheet};
-// Boxes for the three meters, the main one on its own line. `hint` gives the small line under each.
-const dialBoxes=hint=>{const box=([m,id,n])=>`<div class="field"><label>${n}</label><input id="${id}" type="number" inputmode="decimal" step="0.001" min="0"><span class="hint" id="${id}Hint">${hint(m)}</span></div>`;
+// Boxes for the three meters, the main one on its own line. `hint` gives the small line under each, `start` its first number.
+const dialBoxes=(hint,start=()=>null)=>{const box=([m,id,n])=>`<div class="field"><label>${n}</label><input id="${id}" type="number" inputmode="decimal" step="0.001" min="0" value="${start(m)??''}"><span class="hint" id="${id}Hint">${hint(m)}</span></div>`;
   return `${box(DIALS[0])}<div class="row">${box(DIALS[1])}${box(DIALS[2])}</div>`};
-const lastDial=(now,m)=>[...now.readings].reverse().find(x=>x[m]!=null)?.[m]??now.start?.[m];
+// A meter's last number, up to a day when one is given: from the readings of the list, or from the bill they start from.
+const lastDial=(now,m,day)=>[...now.readings].reverse().find(x=>x[m]!=null&&(!day||x.read_on<=day))?.[m]??now.start?.[m];
+const lastHint=v=>v==null?'':`آخر رقم: <span class="num">${num(v)}</span>`;
+const asFilled=id=>$('#'+id).value===$('#'+id).defaultValue;   // still the number the box started with
 
 // ---------- the list ----------
 function figures({split,total,expected,readings}){
@@ -49,25 +52,33 @@ async function followScreen(){
   openSheet(`${head('⚡ الكهرباء')}${tabs('read')}
    <div class="card"><h2 style="margin-bottom:2px">${now.bill_day?`شهر ${billMonth(now.bill_day)}`:'متابعة الكهرباء'}</h2>
     <p class="hint" style="margin:0 0 10px">${s?.bill_id?`من فاتورة ${dmy(s.day)} · الفاتورة الجاي بتنقرأ حوالي ${dmy(now.bill_day)}`:'ما في فاتورة لسا، فالحساب من أول قراءة.'}</p>${figures(now)}</div>
-   <div class="card"><h2>قراءة جديدة</h2>${dialBoxes(m=>{const v=lastDial(now,m);return v==null?'':`آخر رقم: <span class="num">${num(v)}</span>`})}
+   <div class="card"><h2>قراءة جديدة</h2>${dialBoxes(m=>lastHint(lastDial(now,m)),m=>lastDial(now,m))}
     <div class="field"><label>تاريخ القراءة</label><input id="fDate" type="date" max="${today()}" value="${today()}"></div>
     <div id="readWarn" class="warn" style="margin-bottom:10px"></div>
     ${photoBlock('صور العدادات (اختياري)')}
-    <p class="hint" style="margin-top:0">اكتب العدادات اللي قرأتها واترك الباقي فاضي. القراءات بتضل هون، وما بينحسب شي قبل ما تعتمد الفاتورة. من الصور بتضل صور آخر قراءة بس، وبتنضاف للفاتورة لما تعتمدها.</p>
+    <p class="hint" style="margin-top:0">${s?'الخانات معبّاية بآخر أرقامك: غيّر العدادات اللي قرأتها، وامسح رقم أي عداد ما قرأته.':'اكتب العدادات اللي قرأتها واترك الباقي فاضي.'} القراءات بتضل هون، وما بينحسب شي قبل ما تعتمد الفاتورة. من الصور بتضل صور آخر قراءة بس، وبتنضاف للفاتورة لما تعتمدها.</p>
     <button class="btn" id="saveBtn">احفظ القراءة</button></div>
    ${now.readings.length?`<div class="card"><div class="sub">القراءات من آخر فاتورة</div>${[...now.readings].reverse().map(x=>checkLine(x,{...f,photos:shots[x.id]})).join('')}
     <p class="hint">المبالغ مجموعة من الفاتورة لحد يوم القراءة. اكبس على القراءة عشان تصلّحها أو تحذفها.</p></div>`:''}`);
   bindTabs();bindPhotos();drawPhotos();
   for(const [m,id] of DIALS)photoNumber(id,lastDial(now,m),CAT?.avg_use?.[m]);
+  // Another day starts from the numbers before that day. defaultValue leaves alone what was typed or cleared.
+  $('#fDate').onchange=()=>{for(const [m,id] of DIALS){const v=lastDial(now,m,val('fDate'));$('#'+id).defaultValue=v??'';$(`#${id}Hint`).innerHTML=lastHint(v)}};
   // A digit too many (typed or read from a photo) shows as far more than the usual use.
   sheet.querySelectorAll('input[type=number]').forEach(i=>i.addEventListener('input',()=>{$('#readWarn').textContent=DIALS.flatMap(([m,id,n])=>{const v=numv(id),avg=CAT?.avg_use?.[m],use=v-s?.[m];
-    return v!=null&&s?.[m]!=null&&avg>0&&use>2*avg?[`${n}: ${Math.round(use)} kWh من آخر فاتورة، أكثر من ضعف المعدّل (${Math.round(avg)}). تأكد من الرقم.`]:[]}).join(' ')}));
+    return v!=null&&!asFilled(id)&&s?.[m]!=null&&avg>0&&use>2*avg?[`${n}: ${Math.round(use)} kWh من آخر فاتورة، أكثر من ضعف المعدّل (${Math.round(avg)}). تأكد من الرقم.`]:[]}).join(' ')}));
   $('#saveBtn').onclick=async()=>{
-    const btn=$('#saveBtn'),data={read_on:val('fDate'),main:numv('fMain'),roof:numv('fRoof'),car:numv('fCar')};btn.disabled=true;
+    const btn=$('#saveBtn'),data={read_on:val('fDate'),main:numv('fMain'),roof:numv('fRoof'),car:numv('fCar')};
+    // A number left as it was filled in says that meter did not move. The car may well not have been charged, but home and
+    // the roof use some every day, so that is asked first: the use of a meter that was not read would go to the other one.
+    const read=DIALS.filter(([m])=>data[m]!=null),same=read.filter(([,id])=>asFilled(id));
+    if(read.length&&same.length===read.length){const none='ما غيّرت ولا رقم. اكتب أرقام العدادات هلأ.';$('#readWarn').textContent=none;return toast(none,true)}
+    for(const [m,id,n] of same)if(m!=='car'&&!confirm(`${n} لسا على آخر رقم (${num(data[m])})، يعني ما صرف شي من وقتها. إذا ما قرأته، ارجع وامسح رقمه.\n\nتحفظ القراءة هيك؟`)){$('#'+id).focus();$('#'+id).select();return}
+    btn.disabled=true;
     const {bills,checks}=await followData(),why=Direct.checkProblem(bills,checks,data);if(why){btn.disabled=false;$('#readWarn').textContent=why;return toast(why,true)}
     await putEntry(newEntry('check',data));dropPhotos();await followScreen();sheet.scrollTop=0;toast('انحفظت القراءة ✓ وبتضل هون لحد ما تنزل الفاتورة');
     // Once uploaded, the list shows it like the others, unless another reading is being typed by then.
-    await syncNow('follow');if($('[data-tab="read"].on')&&!PHOTOS.length&&DIALS.every(([,id])=>!val(id)))followScreen()};
+    await syncNow('follow');if($('[data-tab="read"].on')&&!PHOTOS.length&&DIALS.every(([,id])=>asFilled(id)))followScreen()};
   sheet.querySelectorAll('[data-ck]').forEach(b=>b.onclick=async()=>{const id=Number(b.dataset.ck);if(!f.own[id])return editRecord('check',id,followScreen);
     const e=(await allEntries()).find(x=>x.id===f.own[id].id);if(!e||e.uploaded_at)return followScreen();
     if(inFlight.has(e.id))return toast('عم تنرفع هلأ، جرّب بعد لحظة');
