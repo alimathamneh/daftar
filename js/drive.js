@@ -45,7 +45,9 @@ async function refreshCatalog(silent=false){
     // The other phone's shopping changes come in here too; a problem there never blocks the lists.
     try{data=await Direct.shopExchange(tok,key,data)}catch(err){if(err.reauth)throw err;console.warn('shared shopping',err)}
     const changed=!CAT||JSON.stringify({...CAT,generated_at:0})!==JSON.stringify({...data,generated_at:0});
-    await kvSet('key',key);await kvSet('catalog',data);CAT=data;await pruneShopping();renderHome();if(!silent||changed)toast('تم تحديث القوائم ✓');
+    await kvSet('key',key);await kvSet('catalog',data);CAT=data;await pruneShopping();renderHome();
+    // By itself it doesn't cover a message still being read.
+    if(!silent||(changed&&!$('#toast').classList.contains('show')))toast('تم تحديث القوائم ✓');
   }catch(e){if(e.reauth){if(!silent)signIn('refresh');else renderHome()}else if(!silent)toast(e.message,true)}
 }
 
@@ -53,8 +55,15 @@ async function refreshCatalog(silent=false){
 // Changes to saved entries go one at a time, so a quick second tap never writes over the first.
 let entryLock=Promise.resolve();
 function withEntries(fn){const run=entryLock.then(()=>fn());entryLock=run.catch(()=>{});return run}
+// What was added to the program leaves the phone by itself, straight after the upload. This is for what older versions left.
+// A shopping change stays until the lists show it (pruneShopping).
+async function dropAdded(){for(const e of await allEntries())if(e.uploaded_at&&e.type!=='shopping')await delEntry(e.id)}
 // Entries being uploaded right now: new shopping changes go into a fresh entry instead of these.
 const inFlight=new Set();
+// Takes back a record that is still only on the phone. One that is going up right now, or went up meanwhile, stays.
+async function takeBack(id){
+  const going=inFlight.has(id),there=!going&&(await allEntries()).some(e=>e.id===id&&!e.uploaded_at);
+  if(there)await delEntry(id);else toast(going?'عم ينرفع هلأ، جرّب بعد لحظة':'انضاف للبرنامج قبل ما تلغيه. بتقدر تعدّله أو تحذفه من مكانه.',true);return there}
 let uploading=false,uploadAgain=false;
 async function upload(silent=false){
   // Something saved while an upload runs goes up straight after it, not never.
@@ -72,7 +81,7 @@ async function uploadOnce(silent){
   const btn=$('#uploadBtn');btn.disabled=true;btn.textContent=`⬆️ بحفظ ${pending.length}…`;
   try{
     const res=await Direct.run(tok,pending,key),now=new Date().toISOString();let done=0;
-    for(const e of pending)if(res.applied.includes(e.id)){e.uploaded_at=now;e.direct='applied';e.photo_count=(e.photos||[]).length;e.photos=[];await putEntry(e);done++}
+    for(const e of pending)if(res.applied.includes(e.id)){await (e.type==='shopping'?putEntry({...e,uploaded_at:now}):delEntry(e.id));done++}
     if(res.catalog){CAT=res.catalog;await kvSet('catalog',CAT)}
     // A refusal (closed month, paid above actual, changed meanwhile) stays on the phone with the reason.
     for(const e of pending)if(res.failed[e.id]){e.rejected=res.failed[e.id];await putEntry(e)}
