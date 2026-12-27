@@ -204,7 +204,7 @@ async function editRecord(kind,id,backTo){
       if(paid>actual+.001)return toast(`المدفوع (${paid}) أكبر من الفعلي (${actual})${rec.auto_calculated?' — الفعلي محسوب من القراءة وما بيتغيّر':''}`,true)}
     queue('edit',{changes,before:Object.fromEntries(Object.keys(changes).map(k=>[k,rec[k]??null]))})};
   $('#eDel')&&($('#eDel').onclick=()=>{if(confirm(`تحذف "${label}"؟ بينحذف من البرنامج أول ما يصير في نت.`))queue('delete',{before:{}})});
-  $('#eUndo')&&($('#eUndo').onclick=async()=>{await delEntry(old.id);toast('انلغى الطلب');back()});
+  $('#eUndo')&&($('#eUndo').onclick=async()=>{if(await takeBack(old.id))toast('انلغى الطلب');back()});
 }
 
 // ---------- readings history: every electricity and water reading, with all its numbers ----------
@@ -496,7 +496,7 @@ async function debtDetail(oid){
     if(!arch&&o.remaining>.0005&&!confirm(`لسا باقي عليه ${money(o.remaining)}. تسكّره وتخبّيه من القائمة؟`))return;
     queueObligation(o,'edit',{changes:{status:to},before:{status:o.status}},to==='archived'?'انحفظ ✓ بيتسكّر أول ما يترفع':'انحفظ ✓ بيرجع أول ما يترفع')};
   $('#dDel')&&($('#dDel').onclick=()=>{if(confirm(`تحذف "${o.name}"؟ بينحذف من البرنامج أول ما يصير في نت.`))queueObligation(o,'delete',{before:{}},'انحفظ طلب الحذف ✓')});
-  $('#dUndo')&&($('#dUndo').onclick=async()=>{await delEntry(mine.id);toast('انلغى الطلب');debtDetail(o.id)});
+  $('#dUndo')&&($('#dUndo').onclick=async()=>{if(await takeBack(mine.id))toast('انلغى الطلب');debtDetail(o.id)});
 }
 // An edit or delete of a debt, saved like the other edits (editRecord) and checked against the version the phone saw.
 async function queueObligation(o,type,data,msg){
