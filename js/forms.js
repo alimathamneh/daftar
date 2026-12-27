@@ -1,4 +1,4 @@
-// Month picker, photos and meter OCR, and the add forms (expense, water, payment).
+// Month picker, photos, the general reader of meter photos, and the add forms (expense, water, payment).
 'use strict';
 // ---------- months, lists and labels ----------
 // A month is named by its own first day: one that starts on the 15th or later (25/12, the salary day) is the next one, 01.
@@ -20,6 +20,7 @@ async function shrink(file){const url=URL.createObjectURL(file);try{const img=aw
 let PHOTOS=[];
 function photoBlock(label){return `<div class="field"><label>${label}</label><div class="photos" id="photoList"></div><label class="pick">📷 صوّر أو اختار صورة<input type="file" accept="image/*" multiple id="photoInput"></label></div>`}
 // ---------- meter numbers from a photo (Tesseract.js, bundled in ocr/ and run on the phone) ----------
+// For drum meters and other print. The digital electricity meters have their own reader: meter_photo.js.
 let OCR=null;
 async function ocrWorker(){
   if(OCR)return OCR;
@@ -55,9 +56,10 @@ function zoom(url){const z=document.createElement('div');z.className='zoom';z.in
 function drawPhotos(){const box=$('#photoList');if(!box)return;box.innerHTML=PHOTOS.map((p,i)=>`<span class="ph"><img src="${p.url}" alt="" data-zoom="${i}"><button type="button" data-rm="${i}">✕</button></span>`).join('');
   box.querySelectorAll('[data-zoom]').forEach(im=>im.onclick=()=>zoom(PHOTOS[+im.dataset.zoom].url));
   box.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{URL.revokeObjectURL(PHOTOS[+b.dataset.rm].url);PHOTOS.splice(+b.dataset.rm,1);drawPhotos()})}
-function bindPhotos(){const inp=$('#photoInput');if(!inp)return;inp.onchange=async()=>{const pick=inp.closest('.pick'),txt=pick.firstChild.textContent;pick.firstChild.textContent='⏳ بجهّز الصور… ';
-  try{await addPhotos(inp)}finally{pick.firstChild.textContent=txt}}}
-async function addPhotos(inp){{for(const f of inp.files){if(PHOTOS.length>=6){toast('بكفي 6 صور',true);break}const blob=await shrink(f);PHOTOS.push({blob,name:f.name||'photo.jpg',url:URL.createObjectURL(blob)})}inp.value='';drawPhotos()}}
+// `then` is given the photos just added, unless another screen was opened by then.
+function bindPhotos(then){const inp=$('#photoInput');if(!inp)return;inp.onchange=async()=>{const pick=inp.closest('.pick'),txt=pick.firstChild.textContent;pick.firstChild.textContent='⏳ بجهّز الصور… ';
+  try{const added=await addPhotos(inp);if(inp.isConnected)await then?.(added)}finally{pick.firstChild.textContent=txt}}}
+async function addPhotos(inp){const added=[];for(const f of inp.files){if(PHOTOS.length>=6){toast('بكفي 6 صور',true);break}const blob=await shrink(f);added.push(blob);PHOTOS.push({blob,name:f.name||'photo.jpg',url:URL.createObjectURL(blob)})}inp.value='';drawPhotos();return added}
 
 // ---------- forms ----------
 const sheet=$('#sheet');
@@ -102,13 +104,15 @@ function expenseForm(){
     save('expense',{mode:'pay',expense_id:Number(o.value),name:o.textContent.split(' — ')[0],amount,date:val('fDate'),notes:val('fNotes')},val('fPeriod'))};
 }
 
-// "Read from photo" under a meter's box: the photo is kept with the reading and the number is only a suggestion.
-function photoNumber(id,previous,avgUse){const inp=$('#'+id),b=document.createElement('label');b.className='ocrbtn';
-  b.innerHTML='📷 اقرأ الرقم من صورة<input type="file" accept="image/*" capture="environment">';inp.after(b);
+// "Read from photo" under a meter's box, a new photo or one from the album: it is kept with the reading, and the number is
+// only a suggestion. `digital` reads the digital electricity meters (follow.js); what it finds nothing in goes to readMeter.
+function photoNumber(id,previous,avgUse,digital){const inp=$('#'+id),b=document.createElement('label');b.className='ocrbtn';
+  b.innerHTML='📷 اقرأ الرقم من صورة<input type="file" accept="image/*">';inp.after(b);
   b.querySelector('input').onchange=async ev=>{const f=ev.target.files[0];ev.target.value='';if(!f)return;
-    const blob=await shrink(f);PHOTOS.push({blob,name:`${id}.jpg`,url:URL.createObjectURL(blob)});drawPhotos();
     b.firstChild.textContent='⏳ عم بقرأ الرقم… ';
-    try{const n=await readMeter(blob,previous,avgUse);if(n==null)toast('ما قدرت أقرأ الرقم، اكتبه بإيدك',true);
+    const blob=await shrink(f);PHOTOS.push({blob,name:`${id}.jpg`,url:URL.createObjectURL(blob)});drawPhotos();
+    try{if(!inp.isConnected||await digital?.([blob],id))return;
+      const n=await readMeter(blob,previous,avgUse);if(n==null)toast('ما قدرت أقرأ الرقم، اكتبه بإيدك',true);
       else{inp.value=n;inp.classList.add('ocr');inp.dispatchEvent(new Event('input'));toast('انقرأ الرقم من الصورة — تأكد منه')}}
     catch(e){toast('القراءة من الصورة بتحتاج نت أول مرة',true)}
     finally{b.firstChild.textContent='📷 اقرأ الرقم من صورة'}};
