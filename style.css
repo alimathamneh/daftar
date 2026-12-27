@@ -44,6 +44,7 @@ html[data-theme="dark"] .a-gas .ai{background:#3a2016}
 /* A meter reading between two bills: what home and the roof used by then, beside the day and the meters. */
 .ck{display:block;text-align:end;white-space:nowrap;line-height:1.4}.ck+.ck{margin-top:5px}.ck b{display:block;font-size:14px}
 [data-ck] .grow .st{display:inline-block}
+[data-ck]{flex-wrap:wrap;row-gap:7px}.line .added{flex-basis:100%;background:var(--soft);border-radius:9px;padding:5px 10px;color:inherit;line-height:1.6}.added span{white-space:nowrap}
 .line.gone .grow span,.line.gone b{text-decoration:line-through;opacity:.55}
 .st.part{background:#edf4ff;color:#2563a8}.st.edit{background:#eef0ff;color:#4646c9}.st.no{background:#f1f3f6;color:#6b7488}
 .sub{font-size:13px;font-weight:700;color:var(--muted);margin:4px 0 6px}
