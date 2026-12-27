@@ -24,7 +24,8 @@ async function followData(){
   return {bills,checks,own,ch,tariff:t,rule:Direct.feeRule(bills),now:Direct.followUp(bills,checks,t,CAT?.reading_day||6)};
 }
 const tabs=on=>`<div class="seg">${[['read','قراءة متابعة'],['bill','نزلت الفاتورة']].map(([k,l])=>`<button type="button" data-tab="${k}" class="${on===k?'on':''}">${l}</button>`).join('')}</div>`;
-const bindTabs=()=>{sheet.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>b.dataset.tab==='read'?followScreen():billScreen());$('#closeSheet').onclick=closeSheet};
+let FTAB='read';   // the one that is open
+const bindTabs=()=>sheet.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>goTo(b.dataset.tab==='read'?followScreen:billScreen));
 // Boxes for the three meters, the main one on its own line. `hint` gives the small line under each, `start` its first number.
 const dialBoxes=(hint,start=()=>null)=>{const box=([m,id,n])=>`<div class="field"><label>${n}</label><input id="${id}" type="number" inputmode="decimal" step="0.001" min="0" value="${start(m)??''}"><span class="hint" id="${id}Hint">${hint(m)}</span></div>`;
   return `${box(DIALS[0])}<div class="row">${box(DIALS[1])}${box(DIALS[2])}</div>`};
@@ -104,7 +105,7 @@ const checkLine=(x,{own={},ch={},photos=0,cost=true,bill=null}={})=>{const side=
    <small>${dials(x)}</small>${x.over?`<small style="color:var(--amber)">${x.over==='roof'?'الروف أكثر من المجموع':'السيارة أكثر من البيت'}، تأكد من الأرقام.</small>`:''}</span>
    <span>${x.used.home==null?`<span class="ck"><small>المجموع ${kw(x.used.total)}</small>${cost?`<b>${jd(x.cost.total)}</b>`:''}</span>`:side('البيت','home')+side('الروف','roof')}</span>${addedLine(x,bill,cost)}</${cost?'button':'div'}>`};
 async function followScreen(){
-  const f=await followData(),{now}=f,s=now.start,shots=Object.fromEntries(f.checks.map(x=>[x.id,x.photos]));
+  const f=await followData(),{now}=f,s=now.start,shots=Object.fromEntries(f.checks.map(x=>[x.id,x.photos]));FTAB='read';
   openSheet(`${head('⚡ الكهرباء')}${tabs('read')}
    <div class="card"><h2 style="margin-bottom:2px">${now.bill_day?`شهر ${billMonth(now.bill_day)}`:'متابعة الكهرباء'}</h2>
     <p class="hint" style="margin:0 0 10px">${s?.bill_id?`من فاتورة ${dmy(s.day)} · الفاتورة الجاي بتنقرأ حوالي ${dmy(now.bill_day)}`:'ما في فاتورة لسا، فالحساب من أول قراءة.'}</p>${figures(now)}</div>
@@ -115,7 +116,7 @@ async function followScreen(){
     <p class="hint" style="margin-top:0">${s?'الخانات معبّاية بآخر أرقامك: غيّر العدادات اللي قرأتها، وامسح رقم أي عداد ما قرأته.':'اكتب العدادات اللي قرأتها واترك الباقي فاضي.'} القراءات بتضل هون، وما بينحسب شي قبل ما تعتمد الفاتورة. من الصور بتضل صور آخر قراءة بس، وبتنضاف للفاتورة لما تعتمدها.</p>
     <button class="btn" id="saveBtn">احفظ القراءة</button></div>
    ${now.readings.length?`<div class="card"><div class="sub">القراءات من آخر فاتورة</div>${added(now.readings,s.bill_id).reverse().map(x=>checkLine(x,{...f,photos:shots[x.id],bill:s.day})).join('')}
-    <p class="hint">المبلغ جنب كل قراءة مجموع من الفاتورة لحد يومها، و«كلّف» هو مبلغ الفرق لحاله. اكبس على القراءة عشان تصلّحها أو تحذفها.</p></div>`:''}`);
+    <p class="hint">المبلغ جنب كل قراءة مجموع من الفاتورة لحد يومها، و«كلّف» هو مبلغ الفرق لحاله. اكبس على القراءة عشان تصلّحها أو تحذفها.</p></div>`:''}`,'follow');
   const range=m=>dialRangeOn(now,m,val('fDate')||today()),digital=(blobs,own)=>dialPhotos(blobs,range,own);
   bindTabs();bindPhotos(digital);drawPhotos();
   for(const [m,id] of DIALS)photoNumber(id,lastDial(now,m),CAT?.avg_use?.[m],digital);
@@ -137,7 +138,7 @@ async function followScreen(){
     await putEntry(newEntry('check',data));dropPhotos();await followScreen();sheet.scrollTop=0;toast('انحفظت القراءة ✓ وبتضل هون لحد ما تنزل الفاتورة');
     // Once uploaded, the list shows it like the others, unless another reading is being typed by then.
     await syncNow('follow');if($('[data-tab="read"].on')&&!PHOTOS.length&&DIALS.every(([,id])=>asFilled(id)))followScreen()};
-  sheet.querySelectorAll('[data-ck]').forEach(b=>b.onclick=async()=>{const id=Number(b.dataset.ck);if(!f.own[id])return editRecord('check',id,followScreen);
+  sheet.querySelectorAll('[data-ck]').forEach(b=>b.onclick=async()=>{const id=Number(b.dataset.ck);if(!leaveOk())return;if(!f.own[id])return editRecord('check',id,followScreen);
     const e=(await allEntries()).find(x=>x.id===f.own[id].id);if(!e||e.uploaded_at)return followScreen();
     if(inFlight.has(e.id))return toast('عم تنرفع هلأ، جرّب بعد لحظة');
     if(confirm(`قراءة ${dmy(e.data.read_on)} لسا ما انرفعت. تحذفها؟`)){await delEntry(e.id);followScreen()}});
@@ -146,7 +147,7 @@ async function followScreen(){
 // ---------- the bill ----------
 async function billScreen(){
   const f=await followData(),{now,bills,tariff,rule}=f,month=billPeriod(now.bill_day||today()),label=billMonth(now.bill_day||today()),open=openPeriods(),ready=month&&month.status!=='closed';
-  const shots=now.readings.some(x=>f.checks.find(c=>c.id===x.id)?.photos),period=()=>open.find(p=>String(p.id)===val('fPeriod')),any=(id,l)=>`<div class="field"><label>${l}</label><input id="${id}" type="number" inputmode="decimal" step="0.001" min="0"></div>`;
+  FTAB='bill';const shots=now.readings.some(x=>f.checks.find(c=>c.id===x.id)?.photos),period=()=>open.find(p=>String(p.id)===val('fPeriod')),any=(id,l)=>`<div class="field"><label>${l}</label><input id="${id}" type="number" inputmode="decimal" step="0.001" min="0"></div>`;
   openSheet(`${head('⚡ الكهرباء')}${tabs('bill')}
    <div class="card"><h2 style="margin-bottom:2px">فاتورة الكهرباء</h2><p class="hint" id="billFrom" style="margin:0 0 10px"></p>
     ${any('fInvoice','مبلغ الفاتورة (JOD)')}
@@ -158,7 +159,7 @@ async function billScreen(){
      <div class="row">${any('fFees','الرسوم')}${any('fKm','كيلومترات السيارة')}</div><p class="hint" style="margin-top:0">الرسوم بتنحسب من المبلغ، إلا إذا كتبتها بإيدك.</p>
      <div class="field"><label>تاريخ الفاتورة</label><input id="fBill" type="date" value="${today()}"></div><div class="field"><label>ملاحظات</label><input id="fNotes"></div></details>
     ${photoBlock('صور العدادات والفاتورة')}${shots?'<p class="hint" style="margin-top:0">📷 صور آخر قراءة بتنضاف للفاتورة لحالها.</p>':''}
-    <button class="btn" id="saveBtn" disabled></button><p class="hint" style="text-align:center;margin-bottom:0">المصاريف ما بتتغيّر لما تعتمد الفاتورة.</p></div>`);
+    <button class="btn" id="saveBtn" disabled></button><p class="hint" style="text-align:center;margin-bottom:0">المصاريف ما بتتغيّر لما تعتمد الفاتورة.</p></div>`,'follow');
   bindTabs();bindPhotos();drawPhotos();
   let feesTyped=false,filled={},prev={},from=null;
   // What the form starts from: the running list for the month being followed, the bill before it for any other month.
