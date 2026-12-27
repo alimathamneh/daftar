@@ -13,15 +13,14 @@ async function openSettings(){
     <p class="hint">"الأغراض بس": بيفتح على قائمة الأغراض، بحساب Google تبع الشخص نفسه، وما بيشوف أي مصاريف أو مبالغ. لازم صاحب البرنامج يشارك معه القائمة أول.</p></div>
    <div class="card"><h2>المظهر</h2><div class="seg">${[['auto','تلقائي'],['light','فاتح'],['dark','غامق']].map(([k,l])=>`<button type="button" data-th="${k}" class="${(localStorage.getItem('hm-theme')||'auto')===k?'on':''}">${l}</button>`).join('')}</div></div>
    <div class="card"><h2>التشفير</h2><p class="hint">${key?'كلمة التشفير محفوظة على هالآيفون.':'لسا ما دخلت كلمة التشفير. بتنطلب أول مرة بتحدّث القوائم.'}</p>
-   <button class="btn white" id="sForget">انسَ كلمة التشفير</button></div>`);
-  $('#closeSheet').onclick=closeSheet;
-  $('#sSave').onclick=async()=>{const v=val('sCid');if(v&&!v.endsWith('.apps.googleusercontent.com'))return toast('الرقم لازم يخلص بـ .apps.googleusercontent.com',true);await kvSet('client_id',v);await kvDel('token');toast('انحفظ ✓')};
+   <button class="btn white" id="sForget">انسَ كلمة التشفير</button></div>`,'settings');
+  $('#sSave').onclick=async()=>{const v=val('sCid');if(v&&!v.endsWith('.apps.googleusercontent.com'))return toast('الرقم لازم يخلص بـ .apps.googleusercontent.com',true);await kvSet('client_id',v);await kvDel('token');TYPED=false;toast('انحفظ ✓')};
   $('#sMyName').onchange=async()=>{MYNAME=val('sMyName');await kvSet('myName',MYNAME)};
   sheet.querySelectorAll('[data-mode]').forEach(b=>b.onclick=async()=>{if(b.dataset.mode===MODE)return;
     MYNAME=val('sMyName');await kvSet('myName',MYNAME);MODE=b.dataset.mode;await kvSet('mode',MODE);
     // Switching changes the Google access asked for, so the old sign-in is dropped.
     await kvDel('token');toast(MODE==='shop'?'صار الموبايل للأغراض بس':'رجع الدفتر كامل');
-    if(MODE==='shop'){SHOPDATA=await kvGet('shopData');SHOPOPS=await kvGet('shopOps')||[];shoppingScreen()}else closeSheet()});
+    if(MODE==='shop'){SHOPDATA=await kvGet('shopData');SHOPOPS=await kvGet('shopOps')||[];TRAIL=[];shoppingScreen()}else goHome(0)});
   sheet.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>{try{localStorage.setItem('hm-theme',b.dataset.th)}catch{}applyTheme();sheet.querySelectorAll('[data-th]').forEach(x=>x.classList.toggle('on',x===b))});
   $('#sForget').onclick=async()=>{await kvDel('key');toast('انمسحت كلمة التشفير من الآيفون');openSettings()};
 }
@@ -69,8 +68,7 @@ async function withBusy(btn,fn,label){
 function net(){const on=navigator.onLine;document.querySelectorAll('[data-net]').forEach(c=>{c.textContent=working?'عم يتزامن':on?'متصل':'بدون نت';c.classList.toggle('off',!on&&!working);c.classList.toggle('busy',!!working)})}
 addEventListener('online',net);addEventListener('offline',net);
 
-document.querySelectorAll('[data-form]').forEach(b=>b.onclick=()=>{if(!CAT)toast('ما في قوائم لسا. حدّثها من Drive لما يصير عندك نت.',true);
-  ({expense:expenseForm,electricity:()=>followScreen(),water:waterForm,payment:paymentForm})[b.dataset.form]()});
+document.querySelectorAll('[data-form]').forEach(b=>b.onclick=()=>openForm(b.dataset.form==='electricity'?'follow':b.dataset.form));
 $('#openView').onclick=viewScreen;
 // Guarded: right after an update the phone can briefly have the new code with the old page.
 $('#openMeters')&&($('#openMeters').onclick=()=>metersScreen());$('#openDebts')&&($('#openDebts').onclick=debtsScreen);$('#openAC')&&($('#openAC').onclick=()=>devicesScreen());$('#openEnergy')&&($('#openEnergy').onclick=()=>energyScreen());$('#openShop').onclick=shoppingScreen;$('#openGas').onclick=gasScreen;$('#uploadBtn').onclick=e=>withBusy(e.currentTarget,()=>upload());$('#syncBtn').onclick=e=>withBusy(e.currentTarget,()=>upload());
@@ -84,9 +82,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
   if(qs.get('cid')?.endsWith('.apps.googleusercontent.com')&&!(await kvGet('client_id')))await kvSet('client_id',qs.get('cid'));
   if(qs.get('shop')==='1'&&!(await kvGet('mode')))await kvSet('mode','shop');
   if(qs.has('shop')||qs.has('cid'))history.replaceState(null,'',appUrl());
-  MODE=await kvGet('mode')||'full';MYNAME=await kvGet('myName')||'';
+  MODE=await kvGet('mode')||'full';MYNAME=await kvGet('myName')||'';drawTabs();
   if(MODE==='shop'){SHOPDATA=await kvGet('shopData');SHOPOPS=await kvGet('shopOps')||[];await shoppingScreen()}else await renderHome();
-  const next=await takeRedirect();if(next==='upload')await upload();else if(next==='follow'){await followScreen();await upload();await followScreen()}else if(next==='refresh')await refreshCatalog();else if(next==='shopsync')await withBusy(null,()=>sharedSync(true));
+  const next=await takeRedirect();if(next==='upload')await upload();else if(next==='follow'){if(!onPage('follow'))await followScreen();await upload();if(onPage('follow')&&!TYPED)await followScreen()}else if(next==='refresh')await refreshCatalog();else if(next==='shopsync')await withBusy(null,()=>sharedSync(true));
   autoSync(true);
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
