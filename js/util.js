@@ -10,7 +10,7 @@ const dmy=s=>{const p=String(s||'').slice(0,10).split('-');return p.length===3?`
 const hour12=(h,m)=>`${Number(h)%12||12}${m==null?'':':'+String(m).padStart(2,'0')} ${Number(h)<12?'ص':'م'}`;
 const clock=s=>{const m=String(s||'').match(/(\d{1,2}):(\d{2})/);return m?hour12(m[1],m[2]):'—'};
 const when=s=>{const p=String(s||'').slice(5,10).split('-');return p.length===2?`${p[1]}/${p[0]} ${clock(s)}`:clock(s)};
-function toast(msg,err=false){const t=$('#toast');t.textContent=msg;t.className='toast show'+(err?' err':'');clearTimeout(toast.t);toast.t=setTimeout(()=>t.className='toast',3200)}
+function toast(msg,err=false,ms=3200){const t=$('#toast');t.textContent=msg;t.className='toast show'+(err?' err':'');clearTimeout(toast.t);toast.t=setTimeout(()=>t.className='toast',ms)}
 const TYPES={expense:{icon:'🧾',name:'مصروف',cls:'a-exp'},electricity:{icon:'⚡',name:'قراءة كهرباء',cls:'a-el'},check:{icon:'📈',name:'قراءة متابعة',cls:'a-el'},water:{icon:'💧',name:'قراءة مياه',cls:'a-wa'},payment:{icon:'💳',name:'دفعة قسط',cls:'a-pay'},obligation:{icon:'📒',name:'دين جديد',cls:'a-pay'},edit:{icon:'✏️',name:'تعديل',cls:'a-view'},gas:{icon:'🔥',name:'تبديل جرة',cls:'a-gas'},delete:{icon:'🗑',name:'حذف',cls:'a-view'}};
 
 // ---------- IndexedDB: entries (with photo blobs), settings, and the saved photos of recent readings ----------
