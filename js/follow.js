@@ -33,6 +33,37 @@ const lastDial=(now,m,day)=>[...now.readings].reverse().find(x=>x[m]!=null&&(!da
 const lastHint=v=>v==null?'':`آخر رقم: <span class="num">${num(v)}</span>`;
 const asFilled=id=>$('#'+id).value===$('#'+id).defaultValue;   // still the number the box started with
 
+// ---------- the numbers from photos (meter_photo.js) ----------
+// What a meter can show: from its last number up to four times its usual use in those days, and no more than its next
+// reading. This also tells whose photo it is, as the three meters' numbers are far apart.
+const dialRange=(m,last,days,next)=>{const daily=(CAT?.avg_use?.[m]||600)/30;return last==null?null:{from:last,to:Math.min(last+Math.max(150,4*daily*(days+5)),next??Infinity),usual:daily*days}};
+function dialRangeOn(now,m,day){const seen=now.readings.filter(x=>x[m]!=null),before=[...seen].reverse().find(x=>x.read_on<=day);
+  return dialRange(m,lastDial(now,m,day),Math.max(0,(new Date(day)-new Date(before?.read_on||now.start?.day||day))/864e5),seen.find(x=>x.read_on>day)?.[m])}
+// Reads the photos and writes each number in the box of the meter it suits, for the user to check: nothing is saved here.
+// `range` gives what a meter can show, `own` is the box a photo was picked under. false = no display of this kind in it.
+// When the last readings are old, a number can suit two meters (the roof's and the car's). It goes to the one whose usual
+// use it is much closer to, with a head start for the box that was pressed; when neither stands out, nothing is written.
+async function dialPhotos(blobs,range,own){
+  const box=$('#fMain'),got=new Map(),odd=[],unsure=[];let dim=0,none=0;
+  for(const blob of blobs){
+    await new Promise(r=>setTimeout(r,30));   // the word "reading" shows first
+    const url=URL.createObjectURL(blob),seen=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url}).then(MeterPhoto.read).catch(()=>[]).finally(()=>URL.revokeObjectURL(url));
+    if(!seen.length){none++;continue}
+    const suits=seen.map(r=>DIALS.flatMap(([m,id,n])=>{const g=range(m),v=g?MeterPhoto.between(r,g.from,g.to):id===own?MeterPhoto.plain(r):null;
+      return v==null?[]:[{id,n,v:Math.max(v,g?.from??0),off:(g?Math.abs(Math.log((v-g.from+20)/(g.usual+20))):0)-(id===own)}]}).sort((a,b)=>a.off-b.off)).filter(l=>l.length);
+    for(const [x,y] of suits)if(!own&&y&&y.off-x.off<.7)unsure.push([x,y]);else if(!(got.get(x.id)?.v>x.v))got.set(x.id,x);
+    if(!suits.length){const v=seen.map(MeterPhoto.plain).find(v=>v!=null);if(v==null)dim++;else odd.push(v)}
+  }
+  if(!box?.isConnected||(own&&none))return !box?.isConnected;
+  for(const {id,v} of got.values()){const i=$('#'+id);i.value=v;i.classList.add('ocr');i.dispatchEvent(new Event('input'))}
+  const list=[...got.values()].map(x=>`${x.n} ${num(x.v)}`).join('، '),bad=dim+none,said=[];
+  if(list)said.push(own&&!got.has(own)?`هاي مش صورة ${DIALS.find(d=>d[1]===own)[2]}. حطّيت الرقم بخانته: ${list}. تأكد منه قبل ما تحفظ.`:`انقرأ: ${list}. تأكد قبل ما تحفظ.`);
+  for(const [x,y] of unsure)said.push(`الرقم ${num(x.v)} بيركب على ${x.n} وعلى ${y.n}. اختار الصورة من الزر اللي تحت العداد الصح.`);
+  if(odd.length)said.push(`بالصورة ${odd.map(v=>num(v)).join(' و')}، وما بيركب على آخر أرقامك. تأكد من الصورة والتاريخ.`);
+  if(bad)said.push(`${bad===1?'في صورة':bad===2?'في صورتين':`في ${bad} صور`} ما قدرت أقرأ منها. صوّر الشاشة من قدّامها وعن قريب، أو اكتب الرقم بإيدك.`);
+  if(said.length)toast(said.join(' '),!list,7000);return true;
+}
+
 // ---------- the list ----------
 // Home without the car, as a bill splits it (the car pays by its share of home's kWh); unknown while the car isn't read.
 const alone=split=>split?.used.car==null?null:{kwh:Math.max(split.used.home-split.used.car,0),jod:Math.max(split.cost.home-split.cost.car,0)};
@@ -57,13 +88,14 @@ async function followScreen(){
    <div class="card"><h2>قراءة جديدة</h2>${dialBoxes(m=>lastHint(lastDial(now,m)),m=>lastDial(now,m))}
     <div class="field"><label>تاريخ القراءة</label><input id="fDate" type="date" max="${today()}" value="${today()}"></div>
     <div id="readWarn" class="warn" style="margin-bottom:10px"></div>
-    ${photoBlock('صور العدادات (اختياري)')}
+    ${photoBlock('صور العدادات: بيقرأ الأرقام منها (اختياري)')}
     <p class="hint" style="margin-top:0">${s?'الخانات معبّاية بآخر أرقامك: غيّر العدادات اللي قرأتها، وامسح رقم أي عداد ما قرأته.':'اكتب العدادات اللي قرأتها واترك الباقي فاضي.'} القراءات بتضل هون، وما بينحسب شي قبل ما تعتمد الفاتورة. من الصور بتضل صور آخر قراءة بس، وبتنضاف للفاتورة لما تعتمدها.</p>
     <button class="btn" id="saveBtn">احفظ القراءة</button></div>
    ${now.readings.length?`<div class="card"><div class="sub">القراءات من آخر فاتورة</div>${[...now.readings].reverse().map(x=>checkLine(x,{...f,photos:shots[x.id]})).join('')}
     <p class="hint">المبالغ مجموعة من الفاتورة لحد يوم القراءة. اكبس على القراءة عشان تصلّحها أو تحذفها.</p></div>`:''}`);
-  bindTabs();bindPhotos();drawPhotos();
-  for(const [m,id] of DIALS)photoNumber(id,lastDial(now,m),CAT?.avg_use?.[m]);
+  const range=m=>dialRangeOn(now,m,val('fDate')||today()),digital=(blobs,own)=>dialPhotos(blobs,range,own);
+  bindTabs();bindPhotos(digital);drawPhotos();
+  for(const [m,id] of DIALS)photoNumber(id,lastDial(now,m),CAT?.avg_use?.[m],digital);
   // Another day starts from the numbers before that day. defaultValue leaves alone what was typed or cleared.
   $('#fDate').onchange=()=>{for(const [m,id] of DIALS){const v=lastDial(now,m,val('fDate'));$('#'+id).defaultValue=v??'';$(`#${id}Hint`).innerHTML=lastHint(v)}};
   // A digit too many (typed or read from a photo) shows as far more than the usual use.
@@ -71,9 +103,10 @@ async function followScreen(){
     return v!=null&&!asFilled(id)&&s?.[m]!=null&&avg>0&&use>2*avg?[`${n}: ${Math.round(use)} kWh من آخر فاتورة، أكثر من ضعف المعدّل (${Math.round(avg)}). تأكد من الرقم.`]:[]}).join(' ')}));
   $('#saveBtn').onclick=async()=>{
     const btn=$('#saveBtn'),data={read_on:val('fDate'),main:numv('fMain'),roof:numv('fRoof'),car:numv('fCar')};
-    // A number left as it was filled in says that meter did not move. The car may well not have been charged, but home and
-    // the roof use some every day, so that is asked first: the use of a meter that was not read would go to the other one.
-    const read=DIALS.filter(([m])=>data[m]!=null),same=read.filter(([,id])=>asFilled(id));
+    // A number left as it was filled in says that meter did not move (unless a photo says the same). The car may well not
+    // have been charged, but home and the roof use some every day, so that is asked first: the use of a meter that was not
+    // read would go to the other one.
+    const read=DIALS.filter(([m])=>data[m]!=null),same=read.filter(([,id])=>asFilled(id)&&!$('#'+id).classList.contains('ocr'));
     if(read.length&&same.length===read.length){const none='ما غيّرت ولا رقم. اكتب أرقام العدادات هلأ.';$('#readWarn').textContent=none;return toast(none,true)}
     for(const [m,id,n] of same)if(m!=='car'&&!confirm(`${n} لسا على آخر رقم (${num(data[m])})، يعني ما صرف شي من وقتها. إذا ما قرأته، ارجع وامسح رقمه.\n\nتحفظ القراءة هيك؟`)){$('#'+id).focus();$('#'+id).select();return}
     btn.disabled=true;
@@ -142,7 +175,7 @@ async function billScreen(){
     ok=!!(p&&typed&&amount&&val('fDate'));$('#saveBtn').disabled=!ok;$('#saveBtn').textContent=`${typed&&amount&&!c.valid?'احفظها مسودة لشهر':'اعتمدها لشهر'} ${name}`};
   sheet.querySelectorAll('input[type=number]').forEach(i=>i.addEventListener('input',()=>{if(i.id==='fFees')feesTyped=val('fFees')!=='';calc()}));
   $('#fPeriod').onchange=fill;$('#fDate').onchange=()=>{const b=billPeriod(val('fDate'));if(open.includes(b)&&String(b.id)!==val('fPeriod')){$('#fPeriod').value=b.id;fill()}else calc()};
-  fill();for(const [m,id] of DIALS)photoNumber(id,prev[m],CAT?.avg_use?.[m]);
+  fill();const digital=(blobs,own)=>dialPhotos(blobs,m=>dialRange(m,prev[m],30),own);for(const [m,id] of DIALS)photoNumber(id,prev[m],CAT?.avg_use?.[m],digital);
   $('#saveBtn').onclick=()=>{if(!ok)return;if(!PHOTOS.length&&!shots&&!confirm('ما في صورة للعداد. تحفظ بدون صورة؟'))return;$('#saveBtn').disabled=true;
     save('electricity',{approve:true,record_date:val('fDate'),bill_date:val('fBill')||val('fDate'),main_prev:prev.main??0,main_current:numv('fMain'),roof_prev:prev.roof??0,roof_current:numv('fRoof'),car_prev:prev.car??0,car_current:numv('fCar')??prev.car??0,
       invoice_amount:numv('fInvoice'),fees:numv('fFees')||0,car_km:numv('fKm'),notes:val('fNotes')},val('fPeriod'))};
