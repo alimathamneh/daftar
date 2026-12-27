@@ -75,11 +75,27 @@ function figures({split,total,expected,readings}){
     ${tile('الفاتورة المتوقعة',jd(expected?.total,0),!expected?'بتبيّن بعد 3 أيام من الفاتورة':expected.home!=null&&`البيت ${jd(expected.home,0)}`,expected?.roof!=null&&`الروف ${jd(expected.roof,0)}`)}</div>
    <p class="hint" style="margin:0">${split&&total&&split.day!==total.day?`البيت والروف لحد قراءة ${dmy(split.day)}، والمجموع لحد ${dmy(total.day)}.`:`محسوبة لحد قراءة ${dmy((total||split).day)}، ومعها حصة كل واحد من الرسوم.`}</p>`;
 }
-// One reading: its day and meters, and what home and the roof used up to it (with the cost, in the running list).
-const checkLine=(x,{own={},ch={},photos=0,cost=true}={})=>{const side=(n,k)=>`<span class="ck"><small>${n} ${kw(x.used[k])}</small>${cost?`<b>${jd(x.cost[k])}</b>`:''}</span>`;
+// What each meter added since its last number before a reading, and home (the main meter less the roof's) since the last
+// time both were read: `by`, and `from` the day of that number (null: the bill the list starts from). With no bill, the
+// first reading has nothing before it.
+function added(readings,bill){
+  const last={},keys=['main','roof','car','home'];if(bill)for(const k of keys)last[k]={v:0,day:null};
+  return readings.map(x=>{const add={};
+    for(const k of keys){const v=x.used[k==='main'?'total':k];if(v==null)continue;
+      if(last[k]&&(k==='home'?x.main!=null||x.roof!=null:x[k]!=null))add[k]={by:Math.round((v-last[k].v)*1000)/1000,from:last[k].day};
+      last[k]={v,day:x.read_on}}
+    return {...x,added:add}});
+}
+// It in words, "الفرق عن 26/12: رئيسي 52 · روف 35 · سيارة 0 · البيت 17". A number that is not of that day says its own.
+const addedLine=(x,bill)=>{const list=[...DIALS.map(([m,,,n])=>[n,x.added?.[m]]),['البيت',x.added?.home]].filter(([,a])=>a);if(!list.length)return '';
+  const dm=s=>dmy(s).slice(0,5),since=a=>a.from===null?(bill?`فاتورة ${dm(bill)}`:'الفاتورة اللي قبلها'):a.from===x.read_on?'قراءة قبلها بنفس اليوم':dm(a.from),head=since(list[0][1]);
+  return `<small class="added">الفرق عن ${head}: ${list.map(([n,a],i)=>`<span>${n} <b><bdi dir="ltr">${num(a.by,1)}</bdi></b>${since(a)===head?'':` (عن ${since(a)})`}${i<list.length-1?' ·':''}</span>`).join(' ')}</small>`};
+// One reading: its day and meters, what home and the roof used up to it (with the cost, in the running list), and what it
+// added to the one before. `bill` is the day of the bill the list starts from.
+const checkLine=(x,{own={},ch={},photos=0,cost=true,bill=null}={})=>{const side=(n,k)=>`<span class="ck"><small>${n} ${kw(x.used[k])}</small>${cost?`<b>${jd(x.cost[k])}</b>`:''}</span>`;
   return `<${cost?'button type="button"':'div'} class="line" data-ck="${x.id}"><span class="grow"><span>${dmy(x.read_on)}${photos?' 📷':''} ${own[x.id]?'<span class="st wait">بالآيفون</span>':tag(ch['check:'+x.id])}</span>
    <small>${dials(x)}</small>${x.over?`<small style="color:var(--amber)">${x.over==='roof'?'الروف أكثر من المجموع':'السيارة أكثر من البيت'}، تأكد من الأرقام.</small>`:''}</span>
-   <span>${x.used.home==null?`<span class="ck"><small>المجموع ${kw(x.used.total)}</small>${cost?`<b>${jd(x.cost.total)}</b>`:''}</span>`:side('البيت','home')+side('الروف','roof')}</span></${cost?'button':'div'}>`};
+   <span>${x.used.home==null?`<span class="ck"><small>المجموع ${kw(x.used.total)}</small>${cost?`<b>${jd(x.cost.total)}</b>`:''}</span>`:side('البيت','home')+side('الروف','roof')}</span>${addedLine(x,bill)}</${cost?'button':'div'}>`};
 async function followScreen(){
   const f=await followData(),{now}=f,s=now.start,shots=Object.fromEntries(f.checks.map(x=>[x.id,x.photos]));
   openSheet(`${head('⚡ الكهرباء')}${tabs('read')}
@@ -91,7 +107,7 @@ async function followScreen(){
     ${photoBlock('صور العدادات: بيقرأ الأرقام منها (اختياري)')}
     <p class="hint" style="margin-top:0">${s?'الخانات معبّاية بآخر أرقامك: غيّر العدادات اللي قرأتها، وامسح رقم أي عداد ما قرأته.':'اكتب العدادات اللي قرأتها واترك الباقي فاضي.'} القراءات بتضل هون، وما بينحسب شي قبل ما تعتمد الفاتورة. من الصور بتضل صور آخر قراءة بس، وبتنضاف للفاتورة لما تعتمدها.</p>
     <button class="btn" id="saveBtn">احفظ القراءة</button></div>
-   ${now.readings.length?`<div class="card"><div class="sub">القراءات من آخر فاتورة</div>${[...now.readings].reverse().map(x=>checkLine(x,{...f,photos:shots[x.id]})).join('')}
+   ${now.readings.length?`<div class="card"><div class="sub">القراءات من آخر فاتورة</div>${added(now.readings,s.bill_id).reverse().map(x=>checkLine(x,{...f,photos:shots[x.id],bill:s.day})).join('')}
     <p class="hint">المبالغ مجموعة من الفاتورة لحد يوم القراءة. اكبس على القراءة عشان تصلّحها أو تحذفها.</p></div>`:''}`);
   const range=m=>dialRangeOn(now,m,val('fDate')||today()),digital=(blobs,own)=>dialPhotos(blobs,range,own);
   bindTabs();bindPhotos(digital);drawPhotos();
@@ -187,6 +203,6 @@ async function followCard(){const {now}=await followData(),{split,total,expected
   return `<div class="card"><div class="sub">${now.bill_day?`شهر ${billMonth(now.bill_day)} لحد هسا`:'متابعة الكهرباء'}</div>
    ${split?line('البيت (الشقة + السيارة)',split.used.home,jd(split.cost.home))+line('البيت (مستقل)',apart?.kwh,jd(apart?.jod))+line('السيارة (مستقل)',split.used.car,jd(apart&&split.cost.car))+line('الروف (مستقل)',split.used.roof,jd(split.cost.roof)):total?line('المجموع',total.used.total,jd(total.cost.total)):'<p class="hint" style="margin-top:0">ما في قراءات بعد آخر فاتورة.</p>'}
    ${expected?line('الفاتورة المتوقعة',null,jd(expected.total,0)):''}<button type="button" class="btn soft" id="goFollow" style="margin-top:8px">➕ قراءة جديدة أو فاتورة</button></div>`}
-// The readings that led to a saved bill: what each had used by then.
-function billReadings(x){const list=Direct.measure({main:x.main_prev,roof:x.roof_prev,car:x.car_prev},Direct.billChecks(CAT?.meters?.electricity||[],CAT?.checks||[],x.id),null);
-  return list.length?`<div class="card"><div class="sub">القراءات اللي قبل هالفاتورة</div>${list.reverse().map(c=>checkLine(c,{cost:false})).join('')}</div>`:''}
+// The readings that led to a saved bill: what each had used by then, from the numbers of the bill before it.
+function billReadings(x){const bill=(CAT?.meters?.electricity||[]).find(b=>b.id!==x.id&&Number(b.invoice_amount)>0&&Number(b.main_current)===Number(x.main_prev))?.record_date,list=Direct.measure({main:x.main_prev,roof:x.roof_prev,car:x.car_prev},Direct.billChecks(CAT?.meters?.electricity||[],CAT?.checks||[],x.id),null);
+  return list.length?`<div class="card"><div class="sub">القراءات اللي قبل هالفاتورة</div>${added(list,true).reverse().map(c=>checkLine(c,{cost:false,bill})).join('')}</div>`:''}
