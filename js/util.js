@@ -4,8 +4,12 @@
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
-const money=v=>`${Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3})} JOD`;
+// Marked to stand by itself: in an Arabic sentence it is still "12.50 JOD", on one line, and nothing after it sticks to it.
+const money=v=>`\u2066${Number(v||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:3})}\u00a0JOD\u2069`;
 const dmy=s=>{const p=String(s||'').slice(0,10).split('-');return p.length===3?`${p[2]}/${p[1]}/${p[0]}`:'—'};
+const dayMonth=s=>dmy(s).slice(0,5);
+// A number with its word in Arabic: one, two, 3 to 10, and more (days(8) is "8 أيام", days(13) "13 يوم").
+const many=(n,one,two,few,more)=>n===1?one:n===2?two:`${n} ${n<11?few:more}`,days=n=>many(n,'يوم','يومين','أيام','يوم');
 // Times on the 12-hour clock: hour12(16) "4 م", clock("2026-11-17 16:05:09") "4:05 م", when(...) "17/11 4:05 م".
 const hour12=(h,m)=>`${Number(h)%12||12}${m==null?'':':'+String(m).padStart(2,'0')} ${Number(h)<12?'ص':'م'}`;
 const clock=s=>{const m=String(s||'').match(/(\d{1,2}):(\d{2})/);return m?hour12(m[1],m[2]):'—'};
