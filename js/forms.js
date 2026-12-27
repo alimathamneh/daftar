@@ -109,7 +109,7 @@ async function backTo(n){
   return MODE==='shop'?shoppingScreen():goHome();
 }
 function goHome(y=HOMEY){
-  TRAIL=[];leave();put('');sheet.classList.add('hidden');$('#home').classList.remove('hidden');
+  TRAIL=[];VIEW.filter='all';VIEW.cat='';leave();put('');sheet.classList.add('hidden');$('#home').classList.remove('hidden');
   window.scrollTo(0,y);drawTabs();syncHistory();return renderHome();
 }
 // Only what a person did counts as typed, not what a page fills in by itself.
@@ -275,7 +275,8 @@ function paymentForm(){
    <div class="field"><label>ملاحظات</label><input id="fNotes"></div>
    ${photoBlock('صورة الوصل (اختياري)')}
    <button class="btn" id="saveBtn" ${obs.length?'':'disabled'}>احفظ</button></div>`,'payment');
-  const fill=()=>{const o=$('#fOb')?.selectedOptions[0];if(o?.dataset.m)$('#fAmount').value=o.dataset.m};fill();
+  let filled='';   // the installment of the debt chosen; one without it leaves the box empty, not with the one before
+  const fill=()=>{const m=$('#fOb')?.selectedOptions[0]?.dataset.m||'',a=$('#fAmount');if(m||a.value===filled)a.value=filled=m};fill();
   $('#fOb')&&($('#fOb').onchange=fill);$('#fNewOb').onclick=()=>CAT?goTo(()=>obligationForm()):toast('حدّث القوائم من Drive أول',true);$('#fLink').onchange=()=>$('#linkBox').classList.toggle('hidden',!$('#fLink').checked);
   bindPhotos();
   $('#saveBtn').onclick=()=>{const amount=numv('fAmount');if(!(amount>0))return toast('اكتب المبلغ',true);const o=$('#fOb').selectedOptions[0];
