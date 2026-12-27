@@ -58,6 +58,12 @@ async function pruneShopping(){if(!CAT?.shopping)return;
   for(const e of await shopEntries()){if(!e.uploaded_at)continue;
     const seen=Object.values(e.data.ops||{}).every(op=>{const x=have.get(op.id);return op.deleted?!x:x&&x.updated_at>=op.updated_at});
     if(seen||Date.now()-Date.parse(e.uploaded_at)>864e5)await delEntry(e.id)}}
+// What was deleted last, offered back for some seconds at the bottom of the list.
+let UNDO=null,undoEnds;
+const dropItems=list=>{UNDO={list,at:Date.now()};return shopChange(list.map(x=>({...x,deleted:1})))};
+function undoBar(){clearTimeout(undoEnds);const left=UNDO?UNDO.at+9000-Date.now():0;if(left<=0)return '';
+  undoEnds=setTimeout(()=>$('.undo')?.remove(),left);const [x,...more]=UNDO.list;
+  return `<div class="undo"><span>${more.length?`انحذفوا ${many(UNDO.list.length,'','غرضين','أغراض','غرض')}`:`انحذف «${esc(x.name)}»`}</span><button type="button" id="sUndo">${more.length?'رجّعهم':'رجّعه'}</button></div>`}
 async function shoppingScreen(){
   const shared=MODE==='shop',v=await shopView(),left=v.items.filter(x=>!x.in_cart).length,names=(shared?SHOPDATA:CAT?.shopping)?.names||[],uid=()=>crypto.randomUUID().replace(/-/g,'');
   const isStaple=n=>v.staples.some(s=>s.name===n),waiting=shared?(await kvGet('shopOut')||[]).length:0;
@@ -66,37 +72,40 @@ async function shoppingScreen(){
    <form class="shop-add" id="shopForm"><input class="n" id="sName" list="sNames" placeholder="أضف غرض" autocomplete="off"><datalist id="sNames">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>
     <input class="q" id="sQty" placeholder="الكمية"><button class="btn">أضف</button></form>
    <div class="card"><div class="row" style="align-items:center;margin-bottom:4px"><b>${v.items.length?`باقي ${left} من ${v.items.length}`:'القائمة فاضية'}</b>
-     ${v.staples.length?'<button class="btn white" id="sStaples" style="width:auto;min-height:38px;font-size:13.5px">⭐ أضف الدايمين</button>':''}</div>
+     ${v.staples.length?'<button class="btn white" id="sStaples" style="width:auto;min-height:42px;font-size:14px">⭐ أضف الدايمين</button>':''}</div>
     ${v.items.map(x=>`<div class="shop-row ${x.in_cart?'done':''}"><label><input type="checkbox" data-c="${x.id}" ${x.in_cart?'checked':''}><span>${esc(x.name)}</span>${x.qty?`<small>${esc(x.qty)}</small>`:''}${x.added_by||x.by?`<small style="color:var(--brand)">— ${esc(x.added_by||x.by)}</small>`:''}</label>
       <button class="star ${isStaple(x.name)?'on':''}" data-s="${x.id}" aria-label="دايم">★</button><button data-d="${x.id}" aria-label="حذف">✕</button></div>`).join('')}</div>
    ${v.items.some(x=>x.in_cart)?'<button class="btn" id="sDone">✓ خلصت التسوّق</button>':''}
-   <p class="hint" style="text-align:center">★ = بنشتريه كل مرة. ${shared?'التغييرات بتوصل للبيت خلال دقيقتين.':'القائمة نفسها بالبرنامج عالكمبيوتر.'}</p>`,'shopping');
+   <p class="hint" style="text-align:center">★ = بنشتريه كل مرة. ${shared?'التغييرات بتوصل للبيت خلال دقيقتين.':'القائمة نفسها بالبرنامج عالكمبيوتر.'}</p>${undoBar()}`,'shopping');
+  $('#sUndo')&&($('#sUndo').onclick=()=>{const {list}=UNDO;UNDO=null;shopChange(list.map(x=>({...x,deleted:0})))});
   if(shared){net();$('#shopSync').onclick=e=>withBusy(e.currentTarget,()=>sharedSync(true));$('#shopSettings').onclick=openSettings}
   $('#shopForm').onsubmit=e=>{e.preventDefault();const name=val('sName');if(!name)return;if(v.items.some(x=>x.name===name&&!x.in_cart))return toast('موجود بالقائمة');
     shopChange([{id:uid(),name,qty:val('sQty'),in_cart:0,staple:0,deleted:0}])};
   const find=id=>v.items.find(x=>x.id===id);
   sheet.querySelectorAll('[data-c]').forEach(b=>b.onchange=()=>shopChange([{...find(b.dataset.c),in_cart:b.checked?1:0,deleted:0}]));
-  sheet.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>shopChange([{...find(b.dataset.d),deleted:1}]));
+  // The next one moves up under the finger: a double tap deletes one only.
+  sheet.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{if(!(UNDO&&Date.now()-UNDO.at<350))dropItems([find(b.dataset.d)])});
   sheet.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{const x=find(b.dataset.s),s=v.staples.find(i=>i.name===x.name);
     shopChange([s?{...s,deleted:1}:{id:uid(),name:x.name,qty:x.qty||'',in_cart:0,staple:1,deleted:0}])});
   $('#sStaples')&&($('#sStaples').onclick=()=>{const have=new Set(v.items.filter(x=>!x.in_cart).map(x=>x.name));
     const add=v.staples.filter(s=>!have.has(s.name)).map(s=>({id:uid(),name:s.name,qty:s.qty||'',in_cart:0,staple:0,deleted:0}));
     add.length?shopChange(add):toast('كل الدايمين موجودين')});
-  $('#sDone')&&($('#sDone').onclick=async()=>{await shopChange(v.items.filter(x=>x.in_cart).map(x=>({...x,deleted:1})));
+  $('#sDone')&&($('#sDone').onclick=async()=>{await dropItems(v.items.filter(x=>x.in_cart));
     if(!shared&&confirm('بدك تسجّل اللي دفعته كمصروف؟')){expenseForm();setTimeout(()=>{$('#fName').value='سوبرماركت';$('#fName').dispatchEvent(new Event('change'));$('#fAmount').focus()},50)}});
 }
 
 // ---------- gas cylinders: the numbers from Drive, updated at once with swaps not saved yet ----------
 async function gasState(){
-  const base=CAT?.gas?.cylinders||[{cylinder:'المطبخ',last:null,avg:null,swaps:0}],day=s=>new Date(s+'T00:00:00');
+  const base=CAT?.gas?.cylinders||[{cylinder:'المطبخ',last:null,avg:null,swaps:0}],day=s=>new Date(s+'T00:00:00'),now=day(today());
   const mine=(await allEntries()).filter(e=>e.type==='gas'&&!e.uploaded_at).map(e=>e.data);
   const list=base.map(x=>({...x}));
   for(const s of mine){let x=list.find(c=>c.cylinder===s.cylinder);if(!x){x={cylinder:s.cylinder,last:null,avg:null,swaps:0};list.push(x)}
     if(!x.last||s.swapped_on>x.last)x.last=s.swapped_on}
-  for(const x of list){x.since=x.last?Math.round((Date.now()-day(x.last))/864e5):null;x.left=x.avg==null||x.since==null?null:Math.round(x.avg-x.since)}
+  for(const x of list){x.since=x.last?Math.round((now-day(x.last))/864e5):null;x.left=x.avg==null||x.since==null?null:Direct.even(x.avg-x.since)}
   return list;
 }
-const gasLine=x=>!x.last?'لسا ما سجّلت تبديل':`${x.since} يوم من التبديل`+(x.left==null?'':x.left<=0?' · غالباً خلصت':` · باقي ~${x.left} يوم`);
+const swapped=x=>x.since>1?`قبل ${days(x.since)}`:x.since===1?'مبارح':'اليوم';
+const gasLine=x=>!x.last?'لسا ما سجّلت تبديل':`تبدّلت ${swapped(x)}`+(x.left==null?'':x.left<=0?' · غالباً خلصت':` · باقي حوالي ${days(x.left)}`);
 async function gasScreen(){
   const list=await gasState();
   openSheet(`${head('الغاز')}<div class="card">${list.map(x=>`<div class="line"><span class="grow"><span>🔥 ${esc(x.cylinder)}</span><small>${esc(gasLine(x))}${x.avg?` · بتطوّل ${x.avg} يوم`:''}</small></span>${x.left!=null&&x.left<=3?'<span class="st wait">قرّبت</span>':''}</div>`).join('')}
