@@ -26,7 +26,7 @@ async function sharedSyncOnce(interactive){
       const sent=new Set(out.map(o=>o.id+o.updated_at));
       await withEntries(async()=>kvSet('shopOut',(await kvGet('shopOut')||[]).filter(o=>!sent.has(o.id+o.updated_at))))}
     SHOPOPS=inbox.ops;await kvSet('shopOps',SHOPOPS);
-    if(listId){SHOPDATA=await (await gapi(tok,`https://www.googleapis.com/drive/v3/files/${listId}?alt=media`)).json();await kvSet('shopData',SHOPDATA)}
+    if(listId){SHOPDATA=await (await gapi(tok,`https://www.googleapis.com/drive/v3/files/${listId}?alt=media`)).json();await kvSet('shopData',SHOPDATA);knowAccount(tok)}
   }catch(e){if(e.reauth){if(interactive)signIn('shopsync')}else if(interactive)toast(e.message,true)}
   renderShopHome();
 }
@@ -36,7 +36,8 @@ async function shopView(){
   const ops=[];if(shared)ops.push(...SHOPOPS,...(await kvGet('shopOut')||[]));else for(const e of await shopEntries())ops.push(...Object.values(e.data.ops||{}));
   ops.sort((a,b)=>a.updated_at.localeCompare(b.updated_at));
   for(const op of ops){const cur=map.get(op.id);if(!cur||op.updated_at>=(cur.updated_at||'')){if(op.deleted)map.delete(op.id);else map.set(op.id,{...cur,...op})}}
-  const all=[...map.values()];return {items:all.filter(x=>!x.staple).sort((a,b)=>(a.in_cart-b.in_cart)||b.updated_at.localeCompare(a.updated_at)),staples:all.filter(x=>x.staple)};
+  // What was put in the basket is off the list a day later, by itself (the same on the computer: server/shopping.py).
+  const all=[...map.values()].filter(x=>!(x.in_cart&&Date.now()-Date.parse(x.updated_at)>864e5));return {items:all.filter(x=>!x.staple).sort((a,b)=>(a.in_cart-b.in_cart)||b.updated_at.localeCompare(a.updated_at)),staples:all.filter(x=>x.staple)};
 }
 async function shopChange(list){
   if(MODE==='shop'){
@@ -94,21 +95,23 @@ async function shoppingScreen(){
     if(!shared&&confirm('بدك تسجّل اللي دفعته كمصروف؟')){expenseForm();setTimeout(()=>{$('#fName').value='سوبرماركت';$('#fName').dispatchEvent(new Event('change'));$('#fAmount').focus()},50)}});
 }
 
-// ---------- gas cylinders: the numbers from Drive, updated at once with swaps not saved yet ----------
+// ---------- gas cylinders: from the swaps on Drive and those not saved yet ----------
+// Each one: its last swap, the days since, and how long the one before it lasted (`lasted`): this one is expected to last the
+// same. An average would be far off for a heater, which empties its cylinder much faster in winter (gas() in server/shopping.py).
 async function gasState(){
-  const base=CAT?.gas?.cylinders||[{cylinder:'المطبخ',last:null,avg:null,swaps:0}],day=s=>new Date(s+'T00:00:00'),now=day(today());
-  const mine=(await allEntries()).filter(e=>e.type==='gas'&&!e.uploaded_at).map(e=>e.data);
-  const list=base.map(x=>({...x}));
-  for(const s of mine){let x=list.find(c=>c.cylinder===s.cylinder);if(!x){x={cylinder:s.cylinder,last:null,avg:null,swaps:0};list.push(x)}
-    if(!x.last||s.swapped_on>x.last)x.last=s.swapped_on}
-  for(const x of list){x.since=x.last?Math.round((now-day(x.last))/864e5):null;x.left=x.avg==null||x.since==null?null:Direct.even(x.avg-x.since)}
-  return list;
+  const mine=(await allEntries()).filter(e=>e.type==='gas'&&!e.uploaded_at).map(e=>e.data),dayNo=s=>Math.round(Date.parse(String(s).slice(0,10)+'T00:00:00Z')/864e5);
+  const swaps=[...(CAT?.gas?.swaps||[])].reverse().concat(mine).sort((a,b)=>a.swapped_on.localeCompare(b.swapped_on));
+  const list=[...new Set(swaps.map(s=>s.cylinder))].map(cylinder=>{
+    const days=swaps.filter(s=>s.cylinder===cylinder).map(s=>s.swapped_on.slice(0,10)),last=days[days.length-1],before=days.filter(d=>d<last).pop();
+    const since=dayNo(today())-dayNo(last),lasted=before?dayNo(last)-dayNo(before):null;
+    return {cylinder,last,since,lasted,swaps:days.length,left:lasted==null?null:lasted-since}});
+  return list.length?list:[{cylinder:'المطبخ',last:null,since:null,lasted:null,swaps:0,left:null}];
 }
 const swapped=x=>x.since>1?`قبل ${days(x.since)}`:x.since===1?'مبارح':'اليوم';
 const gasLine=x=>!x.last?'لسا ما سجّلت تبديل':`تبدّلت ${swapped(x)}`+(x.left==null?'':x.left<=0?' · غالباً خلصت':` · باقي حوالي ${days(x.left)}`);
 async function gasScreen(){
   const list=await gasState();
-  openSheet(`${head('الغاز')}<div class="card">${list.map(x=>`<div class="line"><span class="grow"><span>🔥 ${esc(x.cylinder)}</span><small>${esc(gasLine(x))}${x.avg?` · بتطوّل ${x.avg} يوم`:''}</small></span>${x.left!=null&&x.left<=3?'<span class="st wait">قرّبت</span>':''}</div>`).join('')}
+  openSheet(`${head('الغاز')}<div class="card">${list.map(x=>`<div class="line"><span class="grow"><span>🔥 ${esc(x.cylinder)}</span><small>${esc(gasLine(x))}${x.lasted?` · اللي قبلها طوّلت ${days(x.lasted)}`:''}</small></span>${x.left!=null&&x.left<=3?'<span class="st wait">قرّبت</span>':''}</div>`).join('')}
     ${CAT?.gas?.spent_this_year?`<p class="hint">صرفت عالغاز هالسنة ${money(CAT.gas.spent_this_year)}</p>`:''}</div>
    <div class="card"><h2>بدّلت الجرة</h2>
     <div class="row"><div class="field"><label>الجرة</label><input id="gName" list="gNames" value="${esc(list[0]?.cylinder||'المطبخ')}"><datalist id="gNames">${list.map(x=>`<option value="${esc(x.cylinder)}">`).join('')}</datalist></div>
@@ -124,6 +127,6 @@ async function gasScreen(){
     toast('انسجّل التبديل ✓');await gasScreen();syncNow()};
 }
 
-// In shopping-only mode the shopping list is the whole app.
-async function renderShopHome(){if(MODE==='shop')return shoppingScreen();return renderHome()}
+// In shopping-only mode the shopping list is the whole app. New lists wait for a name being typed, or its settings being open.
+async function renderShopHome(){return MODE==='shop'?refreshOpen():renderHome()}
 
