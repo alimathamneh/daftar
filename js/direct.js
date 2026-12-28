@@ -440,18 +440,11 @@ function deviceEvents(s){
   return Object.entries(EVENT_TABLES).filter(([,t])=>has(t)).flatMap(([device,t])=>s.all(`SELECT at,kind,detail FROM ${t} ORDER BY id DESC LIMIT 20`).map(e=>({...e,device})))
     .sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,20)}
 
-// Each gas cylinder: last swap, days since, average days it lasts (gas() in server/shopping.py). A half goes to the even
-// number, as Python's round() does: 16.5 days left are 16 on both.
-const even=x=>{const n=Math.floor(x);return x-n===.5&&n%2===0?n:Math.round(x)};
-function gasState(s){
-  const rows=s.all('SELECT * FROM gas_swaps WHERE deleted=0 ORDER BY swapped_on,created_at'),day=v=>new Date(String(v).slice(0,10)+'T00:00:00'),today=day(nowIso());
-  const out=[];for(const name of [...new Set(rows.map(x=>x.cylinder))]){
-    const days=rows.filter(x=>x.cylinder===name).map(x=>day(x.swapped_on)),gaps=[];
-    for(let i=1;i<days.length;i++){const g=Math.round((days[i]-days[i-1])/864e5);if(g>0)gaps.push(g)}
-    const last=days[days.length-1],since=Math.round((today-last)/864e5),avg=gaps.length?even(gaps.reduce((a,b)=>a+b,0)/gaps.length*10)/10:null;
-    out.push({cylinder:name,last:`${last.getFullYear()}-${pad(last.getMonth()+1)}-${pad(last.getDate())}`,since,avg,swaps:days.length,left:avg==null?null:even(avg-since)})}
-  const year=nowIso().slice(0,4),spent=rows.filter(x=>String(x.swapped_on).slice(0,4)===year).reduce((t,x)=>t+sf(x.price),0);
-  return {cylinders:out.length?out:[{cylinder:'المطبخ',last:null,since:null,avg:null,swaps:0,left:null}],swaps:rows.slice().reverse().slice(0,40),spent_this_year:r(spent,3)}}
+// The gas swaps, newest first, and what was spent on them this year. The days left are worked out when they are shown, as
+// they change every day and with swaps not saved yet (gasState in shopping.js).
+function gasSwaps(s){
+  const swaps=s.all('SELECT * FROM gas_swaps WHERE deleted=0 ORDER BY swapped_on,created_at').reverse(),year=nowIso().slice(0,4);
+  return {swaps,spent_this_year:r(swaps.filter(x=>String(x.swapped_on).slice(0,4)===year).reduce((t,x)=>t+sf(x.price),0),3)}}
 
 // ---------- lists for the phone, rebuilt from the edited database (same shape as phone_inbox.build_catalog) ----------
 const SHIPPED_CATEGORIES='Housing,Utilities,Car,Subscriptions,Shopping,Needs,Other';
@@ -497,7 +490,7 @@ async function catalogFrom(s,old){
   const checks=new Home(s).hasChecks()?await withV('check',s.all(`SELECT id,${EDITABLE.check.join(',')},(SELECT COUNT(*) FROM attachments a WHERE a.check_id=m.id) photos FROM meter_checks m ORDER BY read_on,id`)):[];
   const items=s.all('SELECT * FROM shopping_items WHERE deleted=0 ORDER BY in_cart,updated_at DESC');
   const reports={};for(const p of periods)if(p.status==='closed')reports[String(p.id)]=monthReport(s,p.id);
-  return {...old,source:'drive',generated_at:new Date().toISOString(),periods,expenses,readings,meters,checks,reading_day:Number(setting('electricity_reading_day','6'))||6,summary,obligations,archived_obligations,names,categories,avg_use,gas:gasState(s),reports,breaker:breakerSummary(s),samsung:samsungSummary(s),energy:energySummary(s),device_events:deviceEvents(s),
+  return {...old,source:'drive',generated_at:new Date().toISOString(),periods,expenses,readings,meters,checks,reading_day:Number(setting('electricity_reading_day','6'))||6,summary,obligations,archived_obligations,names,categories,avg_use,gas:gasSwaps(s),reports,breaker:breakerSummary(s),samsung:samsungSummary(s),energy:energySummary(s),device_events:deviceEvents(s),
     shopping:{items:items.filter(x=>!x.staple),staples:items.filter(x=>x.staple),names:s.all('SELECT DISTINCT name FROM shopping_items ORDER BY name').map(x=>x.name)},
     last_electricity:s.one('SELECT record_date,main_current,roof_current,car_current FROM electricity ORDER BY record_date DESC,id DESC LIMIT 1')||{},
     last_water:s.one('SELECT record_date,roof_current,total_consumption FROM water ORDER BY record_date DESC,id DESC LIMIT 1')||{},
@@ -671,5 +664,5 @@ async function shopExchange(tok,key,cat){
   if(!listId||current!==await kvGet('shopPublished')){await putNamed(tok,folder,SHOP_LIST,listId,JSON.stringify({...(cat?.shopping||{}),updated_at:new Date().toISOString()}));await kvSet('shopPublished',current)}
   return cat}
 
-window.Direct={run,lists,liveNow,salt,shopExchange,command,fixBox,applyLive,calcElectric,calcWater,followUp,billGuess,feeRule,billChecks,measure,checkProblem,version,even,Store,Home,catalogFrom,libs};
+window.Direct={run,lists,liveNow,salt,shopExchange,command,fixBox,applyLive,calcElectric,calcWater,followUp,billGuess,feeRule,billChecks,measure,checkProblem,version,Store,Home,catalogFrom,libs};
 })();
