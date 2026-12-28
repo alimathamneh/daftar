@@ -102,6 +102,9 @@ function leave(same){if(!same){dropPhotos();addMenu(false)}GONE?.();GONE=null;DR
 // A box being typed in reports its change once more while it is taken away: nothing is typed only after that.
 const put=html=>{sheet.innerHTML=html;TYPED=false};
 const leaveOk=()=>!TYPED||MODE==='shop'||confirm('في إشي ما حفظته، وإذا طلعت بيضيع. تطلع؟');
+// Nothing is typed, picked, sent or open over the page: the app can leave for a moment and lose nothing (signInAgain).
+const atRest=()=>{const p=topPage(),at=document.activeElement;return document.visibilityState==='visible'&&!TYPED&&!PHOTOS.length&&!CMD_BUSY&&!uploading&&!document.querySelector('.zoom,.cover')
+  &&adds.classList.contains('hidden')&&(!p||!!pageOf(p).live)&&!at?.matches('input,select,textarea')};
 async function closeSheet(){if(leaveOk())await backTo(TRAIL.length-1)}
 // Back to the first n pages. One that no longer opens (its record was deleted) is passed over.
 async function backTo(n){
