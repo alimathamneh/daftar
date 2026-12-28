@@ -314,7 +314,7 @@ const DEV_ORDER=['living','bedroom','geyser','dryer'],DEV_ICON={living:'❄️',
 const DEV_TARGET={living:'breaker',bedroom:'samsung',geyser:'geyser'};
 // Minutes since the box last put its readings on Drive: every minute while it is awake.
 const boxAge=()=>{const t=CAT?.box_at?new Date(String(CAT.box_at).replace(' ','T')).getTime():NaN;return isNaN(t)?null:Math.max(0,Math.round((Date.now()-t)/60000))};
-const ago=m=>m<1?'هلأ':m<60?`${m} دقيقة`:m<1440?`${Math.round(m/60)} ساعة`:`${Math.round(m/1440)} يوم`;
+const ago=m=>m<1?'هلأ':m<60?many(m,'دقيقة','دقيقتين','دقايق','دقيقة'):m<1440?many(Math.round(m/60),'ساعة','ساعتين','ساعات','ساعة'):days(Math.round(m/1440));
 // The box's live file, fetched straight from Drive (a few KB) when the screen opens and on "refresh".
 async function refreshDevices(interactive){
   if(!navigator.onLine)return interactive&&toast('بدك إنترنت لتحديث الحالة',true);
