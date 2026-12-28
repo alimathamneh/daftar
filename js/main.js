@@ -14,12 +14,12 @@ async function openSettings(){
    <div class="card"><h2>المظهر</h2><div class="seg">${[['auto','تلقائي'],['light','فاتح'],['dark','غامق']].map(([k,l])=>`<button type="button" data-th="${k}" class="${(localStorage.getItem('hm-theme')||'auto')===k?'on':''}">${l}</button>`).join('')}</div></div>
    <div class="card"><h2>التشفير</h2><p class="hint">${key?'كلمة التشفير محفوظة على هالآيفون.':'لسا ما دخلت كلمة التشفير. بتنطلب أول مرة بتحدّث القوائم.'}</p>
    <button class="btn white" id="sForget">انسَ كلمة التشفير</button></div>`,'settings');
-  $('#sSave').onclick=async()=>{const v=val('sCid');if(v&&!v.endsWith('.apps.googleusercontent.com'))return toast('الرقم لازم يخلص بـ .apps.googleusercontent.com',true);await kvSet('client_id',v);await kvDel('token');TYPED=false;toast('انحفظ ✓')};
+  $('#sSave').onclick=async()=>{const v=val('sCid');if(v&&!v.endsWith('.apps.googleusercontent.com'))return toast('الرقم لازم يخلص بـ .apps.googleusercontent.com',true);await kvSet('client_id',v);await forgetAccount();TYPED=false;toast('انحفظ ✓')};
   $('#sMyName').onchange=async()=>{MYNAME=val('sMyName');await kvSet('myName',MYNAME)};
   sheet.querySelectorAll('[data-mode]').forEach(b=>b.onclick=async()=>{if(b.dataset.mode===MODE)return;
     MYNAME=val('sMyName');await kvSet('myName',MYNAME);MODE=b.dataset.mode;await kvSet('mode',MODE);
     // Switching changes the Google access asked for, so the old sign-in is dropped.
-    await kvDel('token');toast(MODE==='shop'?'صار الموبايل للأغراض بس':'رجع الدفتر كامل');
+    await forgetAccount();toast(MODE==='shop'?'صار الموبايل للأغراض بس':'رجع الدفتر كامل');
     if(MODE==='shop'){SHOPDATA=await kvGet('shopData');SHOPOPS=await kvGet('shopOps')||[];TRAIL=[];shoppingScreen()}else goHome(0)});
   sheet.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>{try{localStorage.setItem('hm-theme',b.dataset.th)}catch{}applyTheme();sheet.querySelectorAll('[data-th]').forEach(x=>x.classList.toggle('on',x===b))});
   $('#sForget').onclick=async()=>{await kvDel('key');toast('انمسحت كلمة التشفير من الآيفون');openSettings()};
@@ -64,6 +64,10 @@ async function homeSummary(pending){
 async function openMonth(filter='all'){
   Object.assign(VIEW,{pid:CAT?.periods?.[0]?.id??null,filter,cat:''});await openTop('my_data');
   if(filter!=='all'&&onPage('my_data'))sheet.scrollTop=$('#vList').offsetTop-sheet.querySelector('.top').offsetHeight-12}
+// Under the name of the app: how old the numbers are. A tap brings new ones.
+function lastUpdate(){const m=Math.floor((Date.now()-Date.parse(CAT?.generated_at))/6e4);
+  $('#catInfo').textContent=!CAT?'لسا ما في قوائم — حدّثها من Drive':isNaN(m)?`آخر تحديث ${dmy(CAT.generated_at)}`:`آخر تحديث ${m<1?'هلأ':'قبل '+ago(m)}`}
+setInterval(()=>{if(!document.hidden&&!TRAIL.length)lastUpdate()},6e4);
 // The list holds only what still needs something: waiting to go up, or refused (with the reason, until it is deleted). What
 // was added to the program is not in it any more (drive.js).
 async function renderHome(){
@@ -78,7 +82,7 @@ async function renderHome(){
   $('#syncBar').classList.toggle('hidden',!(needLogin||stale));
   $('#syncText').textContent=`عندك ${pending.length} ${pending.length===1?'تسجيل':'تسجيلات'} ما انرفعت`+(stale?' من أكثر من يومين':'');
   $('#syncBtn').textContent=needLogin?'سجّل دخول للرفع':'ارفع هلأ';
-  $('#catInfo').textContent=CAT?`القوائم من ${dmy(CAT.generated_at)}`:'لسا ما في قوائم — حدّثها من Drive';
+  lastUpdate();
   const title=e=>{const d=e.data||{};if(e.type==='edit'||e.type==='delete')return `${TYPES[e.type].name}: ${d.label||''}`;if(e.type==='expense')return `${d.mode==='pay'?'دفعة: ':''}${d.name||'مصروف'}`;if(e.type==='payment')return d.obligation_name||'دفعة قسط';if(e.type==='obligation')return `${TYPES.obligation.name}: ${d.name||''}`;if(e.type==='electricity'&&d.approve)return 'فاتورة كهرباء';return TYPES[e.type].name};
   const sub=e=>{const d=e.data||{};if(e.rejected)return `<span style="color:var(--red)">${esc(e.rejected)}</span>`;if(e.type==='gas')return esc(`${d.cylinder} · ${dmy(d.swapped_on)}`);if(e.type==='edit')return esc(Object.keys(d.changes||{}).length+' حقول تغيّرت');if(e.type==='delete')return esc(KIND_AR[d.kind]||'');const amt=e.type==='check'?dials(d):e.type==='electricity'&&d.approve?money(d.invoice_amount):e.type==='obligation'?money(d.total_amount):d.amount?money(d.amount):e.type==='electricity'?`رئيسي ${d.main_current??'—'}`:`روف ${d.roof_current??'—'}`;
     const ph=e.photos?.length?` · 📷 ${e.photos.length}`:'';return `<span class="${e.type==='check'?'':'num'}">${esc(amt)}</span>${e.type==='check'?' · '+dmy(d.read_on):''}${e.period_label?' · '+esc(e.period_label):''}${ph}`};
@@ -108,7 +112,7 @@ $('#openView').onclick=()=>openMonth();$('#openUnpaid')&&($('#openUnpaid').oncli
 $('#uploadBtn').onclick=e=>withBusy(e.currentTarget,()=>upload());$('#syncBtn').onclick=e=>withBusy(e.currentTarget,()=>upload());
 addEventListener('online',()=>autoSync(true));
 // Opened again, maybe days later: what is late and the days left are of today, also without internet.
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')return;if(MODE!=='shop'&&!TRAIL.length)renderHome();autoSync()});$('#refreshBtn').onclick=e=>withBusy(e.currentTarget,()=>refreshCatalog(),'بحدّث القوائم…');$('#openSettings').onclick=openSettings;
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')return;if(MODE!=='shop'&&!TRAIL.length)renderHome();autoSync().then(signInAgain)});$('#refreshBtn').onclick=e=>withBusy(e.currentTarget,()=>refreshCatalog(),'بحدّث القوائم…');$('#catInfo').onclick=()=>withBusy(null,()=>refreshCatalog());$('#openSettings').onclick=openSettings;
 
 (async()=>{
   net();CAT=await kvGet('catalog')||null;await dropAdded();
@@ -120,6 +124,6 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState!==
   MODE=await kvGet('mode')||'full';MYNAME=await kvGet('myName')||'';drawTabs();
   if(MODE==='shop'){SHOPDATA=await kvGet('shopData');SHOPOPS=await kvGet('shopOps')||[];await shoppingScreen()}else await renderHome();
   const next=await takeRedirect();if(next==='upload')await upload();else if(next==='follow'){if(!onPage('follow'))await followScreen();await upload();if(onPage('follow')&&!TYPED)await followScreen()}else if(next==='refresh')await refreshCatalog();else if(next==='shopsync')await withBusy(null,()=>sharedSync(true));
-  autoSync(true);
+  autoSync(true).then(signInAgain);
   if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
